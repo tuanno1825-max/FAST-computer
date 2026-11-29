@@ -110,7 +110,7 @@ CREATE TABLE purchase_receipts (
     receipt_date        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     total_amount        NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
     paid_amount         NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-    warehouse_status    VARCHAR(20) NOT NULL DEFAULT 'DaNhapKho' CHECK (warehouse_status IN ('ChoNhapKho', 'DaNhapKho')),
+    warehouse_status    VARCHAR(20) NOT NULL DEFAULT 'DaNhapKho' CHECK (warehouse_status IN ('ChoDuyet', 'ChoNhapKho', 'DaNhapKho')),
     notes               TEXT,
     CONSTRAINT fk_receipts_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id) ON UPDATE CASCADE ON DELETE RESTRICT,
     CONSTRAINT fk_receipts_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE RESTRICT

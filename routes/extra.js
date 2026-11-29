@@ -250,7 +250,7 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
         `SELECT COALESCE(SUM(pr.total_amount), 0) AS purchase_total,
                 COALESCE(SUM(pr.paid_amount), 0) AS purchase_paid,
                 COUNT(*) AS receipt_count
-         FROM purchase_receipts pr WHERE ${recWhere}`,
+         FROM purchase_receipts pr WHERE ${recWhere} AND pr.warehouse_status <> 'ChoDuyet'`,
         recParams
       ),
       pool.query(`

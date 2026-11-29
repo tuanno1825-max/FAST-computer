@@ -154,12 +154,17 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
       totalAmount += qty * price;
     }
 
-    const paid = Math.max(0, Number(paid_amount || 0));
+    const isThuKho = req.session.user.role === 'ThuKho';
+    const paid = isThuKho ? 0 : Math.max(0, Number(paid_amount || 0));
     if (paid > totalAmount) {
       return res.status(400).json({ error: 'Số tiền thanh toán không được vượt quá tổng tiền phiếu nhập.' });
     }
 
-    const whStatus = warehouse_status === 'ChoNhapKho' ? 'ChoNhapKho' : 'DaNhapKho';
+    const whStatus = isThuKho
+      ? 'ChoDuyet'
+      : warehouse_status === 'ChoNhapKho'
+        ? 'ChoNhapKho'
+        : 'DaNhapKho';
     const paymentMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(payment_method)
       ? payment_method
       : 'ChuyenKhoan';
@@ -214,21 +219,24 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
       }
     }
 
-    const debt = totalAmount - paid;
-    if (debt > 0) {
-      await client.query(
-        'UPDATE suppliers SET payable_balance = payable_balance + $1 WHERE supplier_id = $2',
-        [debt, Number(supplier_id)]
-      );
-    }
+    // Chỉ ghi nhận công nợ TK 331 & Phiếu chi nếu phiếu đã được duyệt (không phải ChoDuyet)
+    if (whStatus !== 'ChoDuyet') {
+      const debt = totalAmount - paid;
+      if (debt > 0) {
+        await client.query(
+          'UPDATE suppliers SET payable_balance = payable_balance + $1 WHERE supplier_id = $2',
+          [debt, Number(supplier_id)]
+        );
+      }
 
-    if (paid > 0) {
-      const payNo = genDocNo('PC');
-      await client.query(
-        `INSERT INTO payments (payment_no, payment_type, receipt_id, user_id, amount, payment_method, notes)
-         VALUES ($1, 'Chi', $2, $3, $4, $5, $6)`,
-        [payNo, receipt.receipt_id, req.session.user.user_id, paid, paymentMethod, `Thanh toán phiếu nhập ${receiptNo}`]
-      );
+      if (paid > 0) {
+        const payNo = genDocNo('PC');
+        await client.query(
+          `INSERT INTO payments (payment_no, payment_type, receipt_id, user_id, amount, payment_method, notes)
+           VALUES ($1, 'Chi', $2, $3, $4, $5, $6)`,
+          [payNo, receipt.receipt_id, req.session.user.user_id, paid, paymentMethod, `Thanh toán phiếu nhập ${receiptNo}`]
+        );
+      }
     }
 
     await client.query('COMMIT');
@@ -248,6 +256,95 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
   }
 });
 
+// Kế toán / Admin duyệt Phiếu yêu cầu nhập hàng của Thủ kho (ChoDuyet -> ChoNhapKho, ghi nhận TK 331 / Phiếu chi)
+router.post('/:id/approve-request', requireRole('Admin', 'KeToan'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const paid = Math.max(0, Number(req.body?.paid_amount || 0));
+    const paymentMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(req.body?.payment_method)
+      ? req.body.payment_method
+      : 'ChuyenKhoan';
+    const notes = (req.body?.notes || '').trim();
+
+    await client.query('BEGIN');
+    const recRes = await client.query('SELECT * FROM purchase_receipts WHERE receipt_id = $1 FOR UPDATE', [req.params.id]);
+    if (recRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Không tìm thấy phiếu yêu cầu nhập hàng.' });
+    }
+    const rec = recRes.rows[0];
+    if (rec.warehouse_status !== 'ChoDuyet') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Phiếu này không ở trạng thái Chờ duyệt.' });
+    }
+    const totalAmount = Number(rec.total_amount);
+    if (paid > totalAmount) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Số tiền thanh toán trước không được vượt quá tổng tiền phiếu nhập.' });
+    }
+
+    const noteAppend = `[Kế toán/Quản lý đã duyệt đặt hàng${notes ? ': ' + notes : ''}]`;
+    const newNotes = rec.notes ? `${rec.notes} | ${noteAppend}` : noteAppend;
+    await client.query(
+      `UPDATE purchase_receipts
+       SET warehouse_status = 'ChoNhapKho', paid_amount = $1, notes = $2
+       WHERE receipt_id = $3`,
+      [paid, newNotes, rec.receipt_id]
+    );
+
+    const debt = totalAmount - paid;
+    if (debt > 0) {
+      await client.query('UPDATE suppliers SET payable_balance = payable_balance + $1 WHERE supplier_id = $2', [
+        debt,
+        rec.supplier_id,
+      ]);
+    }
+    if (paid > 0) {
+      const payNo = genDocNo('PC');
+      await client.query(
+        `INSERT INTO payments (payment_no, payment_type, receipt_id, user_id, amount, payment_method, notes)
+         VALUES ($1, 'Chi', $2, $3, $4, $5, $6)`,
+        [payNo, rec.receipt_id, req.session.user.user_id, paid, paymentMethod, `Thanh toán trước phiếu nhập ${rec.receipt_no}`]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.json({ message: `Đã duyệt phiếu yêu cầu ${rec.receipt_no} và chuyển sang Chờ Thủ kho kiểm đếm nhập kho!` });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: 'Lỗi duyệt yêu cầu nhập hàng.' });
+  } finally {
+    client.release();
+  }
+});
+
+// Hủy / Từ chối phiếu yêu cầu nhập hàng khi vẫn đang ChoDuyet (chưa ảnh hưởng kho & công nợ)
+router.post('/:id/reject-request', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const recRes = await client.query('SELECT * FROM purchase_receipts WHERE receipt_id = $1 FOR UPDATE', [req.params.id]);
+    if (recRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Không tìm thấy phiếu yêu cầu.' });
+    }
+    const rec = recRes.rows[0];
+    if (rec.warehouse_status !== 'ChoDuyet') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Chỉ có thể hủy/từ chối phiếu đang ở trạng thái Chờ duyệt.' });
+    }
+    await client.query('DELETE FROM warranty_serials WHERE receipt_id = $1', [rec.receipt_id]);
+    await client.query('DELETE FROM purchase_receipts WHERE receipt_id = $1', [rec.receipt_id]);
+    await client.query('COMMIT');
+    res.json({ message: `Đã hủy phiếu yêu cầu nhập hàng ${rec.receipt_no}.` });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: 'Lỗi hủy phiếu yêu cầu nhập hàng.' });
+  } finally {
+    client.release();
+  }
+});
+
 // Thủ kho / Admin duyệt xác nhận đã kiểm đếm nhập kho
 router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req, res) => {
   const client = await pool.connect();
@@ -259,6 +356,10 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       return res.status(404).json({ error: 'Không tìm thấy phiếu nhập.' });
     }
     const rec = recRes.rows[0];
+    if (rec.warehouse_status === 'ChoDuyet') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Phiếu yêu cầu này chưa được Kế toán / Admin duyệt đặt hàng.' });
+    }
     if (rec.warehouse_status === 'DaNhapKho') {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Phiếu nhập này đã được xác nhận nhập kho trước đó.' });
@@ -357,6 +458,10 @@ router.post('/:id/pay', requireRole('Admin', 'KeToan'), async (req, res) => {
       return res.status(404).json({ error: 'Không tìm thấy phiếu nhập.' });
     }
     const rec = recRes.rows[0];
+    if (rec.warehouse_status === 'ChoDuyet') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Phiếu yêu cầu nhập hàng chưa được duyệt đặt hàng, chưa phát sinh công nợ TK 331.' });
+    }
     const remainingDebt = Number(rec.total_amount) - Number(rec.paid_amount);
     if (remainingDebt <= 0) {
       await client.query('ROLLBACK');

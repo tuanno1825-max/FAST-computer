@@ -1572,7 +1572,7 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn btn-outline" onclick="openWarehouseMapModal()">🗺️ Sơ đồ kho</button>
-          <button class="btn btn-primary" onclick="openCreatePurchaseModal()">+ Lập phiếu nhập hàng</button>
+          <button class="btn btn-primary" onclick="openCreatePurchaseModal()">${currentUser.role === 'ThuKho' ? '+ Lập yêu cầu nhập hàng' : '+ Lập phiếu nhập hàng'}</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -1600,9 +1600,11 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
   document.getElementById('purBody').innerHTML = rows.length
     ? rows
         .map((r) => {
+          const isPendingApproval = r.warehouse_status === 'ChoDuyet';
           const debt = Number(r.total_amount) - Number(r.paid_amount);
-          const payBadge =
-            debt <= 0
+          const payBadge = isPendingApproval
+            ? '<span class="badge badge-secondary" style="background:#f1f5f9;color:#475569;">Chưa duyệt chi</span>'
+            : debt <= 0
               ? '<span class="badge badge-success">Đã thanh toán</span>'
               : Number(r.paid_amount) === 0
                 ? '<span class="badge badge-danger">Ghi nợ NCC</span>'
@@ -1610,7 +1612,11 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
           const whBadge =
             r.warehouse_status === 'DaNhapKho'
               ? '<span class="badge badge-success">Đã nhập kho</span>'
-              : '<span class="badge badge-warning">Chờ nhập kho</span>';
+              : r.warehouse_status === 'ChoNhapKho'
+                ? '<span class="badge badge-warning">Chờ nhập kho</span>'
+                : '<span class="badge badge-warning" style="background:#dbeafe;color:#1d4ed8;">📝 Chờ Kế toán duyệt</span>';
+
+          const safeSupName = (r.supplier_name || '').replace(/'/g, "\\'");
 
           return `
       <tr>
@@ -1624,8 +1630,8 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
         <td class="text-right" style="white-space:nowrap;"><strong>${formatVND(r.total_amount)}</strong></td>
         <td class="text-right" style="white-space:nowrap;">
           <div>Đã trả: ${formatVND(r.paid_amount)}</div>
-          <div style="font-size:12px; color:${debt > 0 ? '#dc2626' : '#64748b'}; font-weight:${debt > 0 ? '700' : '400'};">
-            Còn nợ: ${formatVND(debt)}
+          <div style="font-size:12px; color:${!isPendingApproval && debt > 0 ? '#dc2626' : '#64748b'}; font-weight:${!isPendingApproval && debt > 0 ? '700' : '400'};">
+            ${isPendingApproval ? 'Chờ duyệt' : `Còn nợ: ${formatVND(debt)}`}
           </div>
         </td>
         <td>
@@ -1636,8 +1642,10 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
         </td>
         <td class="text-right">
           <div class="action-btns">
+            ${isPendingApproval && canPay ? `<button class="btn btn-primary btn-sm" onclick="openApprovePurchaseModal(${r.receipt_id}, '${r.receipt_no}', '${safeSupName}', ${Number(r.total_amount)})">✔️ Duyệt đặt hàng</button>` : ''}
+            ${isPendingApproval ? `<button class="btn btn-danger btn-sm" onclick="rejectPurchaseRequest(${r.receipt_id}, '${r.receipt_no}')">${canPay ? '✕ Từ chối' : '✕ Hủy yêu cầu'}</button>` : ''}
             ${canConfirmWh && r.warehouse_status === 'ChoNhapKho' ? `<button class="btn btn-success btn-sm" onclick="confirmWarehouseReceipt(${r.receipt_id})">✅ Duyệt kho</button>` : ''}
-            ${canPay && debt > 0 ? `<button class="btn btn-warning btn-sm" onclick="openPayPurchaseReceiptModal(${r.receipt_id}, '${r.receipt_no}', '${(r.supplier_name || '').replace(/'/g, "\\'")}', ${debt})">💸 Trả nợ</button>` : ''}
+            ${!isPendingApproval && canPay && debt > 0 ? `<button class="btn btn-warning btn-sm" onclick="openPayPurchaseReceiptModal(${r.receipt_id}, '${r.receipt_no}', '${safeSupName}', ${debt})">💸 Trả nợ</button>` : ''}
             <button class="btn btn-outline btn-sm" onclick="viewPurchaseDetail(${r.receipt_id})">Xem</button>
             <button class="btn btn-outline btn-sm" onclick="printPurchaseReceipt(${r.receipt_id})">🖨️ In</button>
           </div>
@@ -1655,6 +1663,72 @@ function applyPurchaseFilters() {
     document.getElementById('purTo').value,
     document.getElementById('purUnpaid').checked
   );
+}
+
+function openApprovePurchaseModal(receiptId, receiptNo, supplierName, totalAmount) {
+  openModal(
+    `✔️ Duyệt Yêu Cầu Nhập Hàng — ${receiptNo}`,
+    `
+    <form onsubmit="submitApprovePurchase(event, ${receiptId})">
+      <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:13px;">
+        <div><strong>Nhà cung cấp:</strong> ${supplierName}</div>
+        <div><strong>Tổng giá trị đề xuất:</strong> <strong style="color:#1d4ed8;">${formatVND(totalAmount)}</strong></div>
+        <div style="color:#475569; margin-top:4px; font-size:12px;">Sau khi duyệt, phiếu sẽ chuyển sang <strong>Chờ Thủ kho kiểm đếm & lên kệ</strong> và ghi nhận công nợ TK 331 (nếu chưa trả đủ).</div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>Số tiền thanh toán trước cho NCC (VNĐ)</label>
+          <input type="number" min="0" max="${totalAmount}" id="appPurPaid" class="form-control" value="0" />
+        </div>
+        <div class="form-group">
+          <label>Hình thức thanh toán</label>
+          <select id="appPurMethod" class="form-control">
+            <option value="ChuyenKhoan">🏦 Chuyển khoản</option>
+            <option value="TienMat">💵 Tiền mặt</option>
+            <option value="QuetThe">💳 Quẹt thẻ</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Ghi chú duyệt đặt hàng</label>
+        <input type="text" id="appPurNotes" class="form-control" placeholder="VD: Đã duyệt đặt hàng NCC, giao trong ngày..." />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">✔️ Xác nhận Duyệt Đặt Hàng</button>
+      </div>
+    </form>`
+  );
+}
+
+async function submitApprovePurchase(e, receiptId) {
+  e.preventDefault();
+  try {
+    const res = await apiFetch(`/api/purchases/${receiptId}/approve-request`, {
+      method: 'POST',
+      body: JSON.stringify({
+        paid_amount: Number(document.getElementById('appPurPaid').value || 0),
+        payment_method: document.getElementById('appPurMethod').value,
+        notes: document.getElementById('appPurNotes').value,
+      }),
+    });
+    closeModal();
+    showToast(res.message);
+    applyPurchaseFilters();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function rejectPurchaseRequest(receiptId, receiptNo) {
+  if (!confirm(`Xác nhận hủy / từ chối phiếu yêu cầu nhập hàng ${receiptNo}?`)) return;
+  try {
+    const res = await apiFetch(`/api/purchases/${receiptId}/reject-request`, { method: 'POST' });
+    showToast(res.message);
+    applyPurchaseFilters();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function confirmWarehouseReceipt(id, fromInventory = false) {
@@ -1924,9 +1998,10 @@ async function openCreatePurchaseModal(preselectProductId = null) {
   const [suppliers, products] = await Promise.all([apiFetch('/api/suppliers'), apiFetch('/api/products?lite=1')]);
   cachedSuppliers = suppliers;
   cachedProducts = products;
+  const isThuKho = currentUser && currentUser.role === 'ThuKho';
 
   openModal(
-    'Lập Phiếu Nhập Hàng Mới',
+    isThuKho ? 'Lập Phiếu Yêu Cầu Nhập Hàng (Chờ Kế toán duyệt)' : 'Lập Phiếu Nhập Hàng Mới',
     `
     <form id="purchaseForm" onsubmit="submitPurchase(event)">
       <div class="form-grid-2">
@@ -1944,14 +2019,18 @@ async function openCreatePurchaseModal(preselectProductId = null) {
       <div class="form-grid-2">
         <div class="form-group">
           <label>Quy trình nhập kho</label>
-          <select id="purWhStatus" class="form-control">
-            <option value="ChoNhapKho" selected>Chờ Thủ kho kiểm đếm & Lên kệ (Chưa cộng tồn)</option>
-            <option value="DaNhapKho">Đã kiểm đếm & Nhập kho ngay (Cộng tồn)</option>
+          <select id="purWhStatus" class="form-control" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''}>
+            ${
+              isThuKho
+                ? '<option value="ChoDuyet" selected>📝 Gửi yêu cầu nhập hàng (Chờ Kế toán / Admin duyệt)</option>'
+                : `<option value="ChoNhapKho" selected>Chờ Thủ kho kiểm đếm & Lên kệ (Chưa cộng tồn)</option>
+                   <option value="DaNhapKho">Đã kiểm đếm & Nhập kho ngay (Cộng tồn)</option>`
+            }
           </select>
         </div>
         <div class="form-group">
           <label>Hình thức thanh toán</label>
-          <select id="purMethod" class="form-control">
+          <select id="purMethod" class="form-control" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''}>
             <option value="ChuyenKhoan">Chuyển khoản</option>
             <option value="TienMat">Tiền mặt</option>
           </select>
@@ -1983,18 +2062,19 @@ async function openCreatePurchaseModal(preselectProductId = null) {
         <div class="form-grid-2" style="margin-top:10px;">
           <div class="form-group" style="margin-bottom:0;">
             <label>Số tiền đã thanh toán NCC (VNĐ)</label>
-            <input type="number" min="0" id="purPaid" class="form-control" value="0" />
+            <input type="number" min="0" id="purPaid" class="form-control" value="0" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
+            ${isThuKho ? '<small style="color:#64748b; display:block; margin-top:4px;">Thủ kho không được chi tiền; Kế toán sẽ duyệt thanh toán ở bước tiếp theo.</small>' : ''}
           </div>
           <div class="form-group" style="margin-bottom:0;">
             <label>Ghi chú</label>
-            <input type="text" id="purNotes" class="form-control" placeholder="VD: Nhập lô hàng tháng 11..." />
+            <input type="text" id="purNotes" class="form-control" placeholder="${isThuKho ? 'VD: Đề xuất nhập thêm hàng sắp hết tồn...' : 'VD: Nhập lô hàng tháng 11...'}" />
           </div>
         </div>
       </div>
 
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Lưu Phiếu Nhập Hàng</button>
+        <button type="submit" class="btn btn-primary">${isThuKho ? '📝 Gửi Yêu Cầu Nhập Hàng' : 'Lưu Phiếu Nhập Hàng'}</button>
       </div>
     </form>`,
     true

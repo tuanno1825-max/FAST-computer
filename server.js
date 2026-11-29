@@ -558,9 +558,43 @@ async function ensureSchemaMigrations() {
       END $$;
     `);
     await pool.query(`
+      DO $$
+      DECLARE
+        c_name text;
+      BEGIN
+        FOR c_name IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'purchase_receipts'::regclass AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%warehouse_status%'
+        LOOP
+          EXECUTE format('ALTER TABLE purchase_receipts DROP CONSTRAINT IF EXISTS %I', c_name);
+        END LOOP;
+        ALTER TABLE purchase_receipts
+        ADD CONSTRAINT purchase_receipts_warehouse_status_check
+        CHECK (warehouse_status IN ('ChoDuyet', 'ChoNhapKho', 'DaNhapKho'));
+      END $$;
+    `);
+    await pool.query(`
       UPDATE invoices
       SET sales_channel = 'Online'
       WHERE sales_channel = 'TaiQuay' AND COALESCE(notes, '') LIKE '[Đặt Online%'
+    `);
+    await pool.query(`
+      DO $$
+      DECLARE
+        c_name text;
+      BEGIN
+        FOR c_name IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'purchase_receipts'::regclass AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%warehouse_status%'
+        LOOP
+          EXECUTE format('ALTER TABLE purchase_receipts DROP CONSTRAINT IF EXISTS %I', c_name);
+        END LOOP;
+        ALTER TABLE purchase_receipts
+        ADD CONSTRAINT purchase_receipts_warehouse_status_check
+        CHECK (warehouse_status IN ('ChoDuyet', 'ChoNhapKho', 'DaNhapKho'));
+      END $$;
     `);
     await pool.query(`
       UPDATE invoices
