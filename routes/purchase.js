@@ -1,5 +1,6 @@
 const express = require('express');
 const pool = require('../db');
+const { assertSufficientFundBalance } = require('../utils/funds');
 
 const router = express.Router();
 
@@ -230,6 +231,7 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
       }
 
       if (paid > 0) {
+        await assertSufficientFundBalance(client, paymentMethod, paid);
         const payNo = genDocNo('PC');
         await client.query(
           `INSERT INTO payments (payment_no, payment_type, receipt_id, user_id, amount, payment_method, notes)
@@ -300,6 +302,7 @@ router.post('/:id/approve-request', requireRole('Admin', 'KeToan'), async (req, 
       ]);
     }
     if (paid > 0) {
+      await assertSufficientFundBalance(client, paymentMethod, paid);
       const payNo = genDocNo('PC');
       await client.query(
         `INSERT INTO payments (payment_no, payment_type, receipt_id, user_id, amount, payment_method, notes)
@@ -312,6 +315,7 @@ router.post('/:id/approve-request', requireRole('Admin', 'KeToan'), async (req, 
     res.json({ message: `Đã duyệt phiếu yêu cầu ${rec.receipt_no} và chuyển sang Chờ Thủ kho kiểm đếm nhập kho!` });
   } catch (err) {
     await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     res.status(500).json({ error: 'Lỗi duyệt yêu cầu nhập hàng.' });
   } finally {
     client.release();
@@ -474,6 +478,8 @@ router.post('/:id/pay', requireRole('Admin', 'KeToan'), async (req, res) => {
       });
     }
 
+    await assertSufficientFundBalance(client, paymentMethod, amount);
+
     await client.query('UPDATE purchase_receipts SET paid_amount = paid_amount + $1 WHERE receipt_id = $2', [amount, rec.receipt_id]);
     await client.query('UPDATE suppliers SET payable_balance = GREATEST(0, payable_balance - $1) WHERE supplier_id = $2', [
       amount,
@@ -495,6 +501,7 @@ router.post('/:id/pay', requireRole('Admin', 'KeToan'), async (req, res) => {
     });
   } catch (err) {
     await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     res.status(500).json({ error: 'Lỗi thanh toán phiếu nhập.' });
   } finally {
     client.release();

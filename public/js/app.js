@@ -3996,6 +3996,16 @@ function printStocktakeVoucher(id) {
 // 10. MODULE THU - CHI & CÔNG NỢ (FINANCE / CASHBOOK)
 // ============================================================================
 let cachedFinancePayments = [];
+let cachedFundSummary = {
+  cash_opening: 0,
+  bank_opening: 0,
+  cash_balance: 0,
+  bank_balance: 0,
+  initial_capital: 0,
+  capital_added: 0,
+  capital_withdrawn: 0,
+  current_capital: 0,
+};
 
 async function renderFinanceTab(q = '', type = '', method = '', from = '', to = '') {
   document.getElementById('tab-dynamic').innerHTML = `
@@ -4018,17 +4028,40 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
           <input type="date" id="finTo" class="form-control" style="width:140px;" value="${to}" />
           <button class="btn btn-outline" onclick="applyFinanceFilter()">Lọc</button>
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-outline" onclick="openCapitalViewModal()">🏛️ Xem Vốn (TK 411)</button>
+          <button class="btn btn-outline" onclick="openFundTransferModal()">🔁 Chuyển quỹ nội bộ</button>
           <button class="btn btn-success" onclick="openPaymentVoucherModal('Thu')">+ Lập Phiếu Thu</button>
           <button class="btn btn-danger" onclick="openPaymentVoucherModal('Chi')">+ Lập Phiếu Chi</button>
         </div>
       </div>
 
-      <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr); margin-bottom:16px;">
-        <div class="kpi-card success"><div class="kpi-label">Tổng Thu trong kỳ</div><div class="kpi-value" id="finTotalThu">0 ₫</div></div>
-        <div class="kpi-card warn"><div class="kpi-label">Tổng Chi trong kỳ</div><div class="kpi-value" id="finTotalChi">0 ₫</div></div>
-        <div class="kpi-card"><div class="kpi-label">Phải thu khách (TK 131)</div><div class="kpi-value" style="color:#dc2626;" id="finRec">0 ₫</div></div>
-        <div class="kpi-card"><div class="kpi-label">Phải trả NCC (TK 331)</div><div class="kpi-value" style="color:#d97706;" id="finPay">0 ₫</div></div>
+      <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr); margin-bottom:10px;">
+        <div class="kpi-card" style="border-left:4px solid #16a34a;">
+          <div class="kpi-label">💵 Tiền mặt tại quỹ (TK 111)</div>
+          <div class="kpi-value" style="color:#15803d;" id="finCashBal">0 ₫</div>
+          <div style="font-size:11px; color:#64748b; margin-top:2px;">Số dư lũy kế hiện có</div>
+        </div>
+        <div class="kpi-card" style="border-left:4px solid #2563eb;">
+          <div class="kpi-label">🏦 Tiền gửi không kỳ hạn (TK 112)</div>
+          <div class="kpi-value" style="color:#1d4ed8;" id="finBankBal">0 ₫</div>
+          <div style="font-size:11px; color:#64748b; margin-top:2px;">Số dư lũy kế hiện có</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Phải thu khách (TK 131)</div>
+          <div class="kpi-value" style="color:#dc2626;" id="finRec">0 ₫</div>
+          <div style="font-size:11px; color:#64748b; margin-top:2px;">Công nợ lũy kế</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Phải trả NCC (TK 331)</div>
+          <div class="kpi-value" style="color:#d97706;" id="finPay">0 ₫</div>
+          <div style="font-size:11px; color:#64748b; margin-top:2px;">Công nợ lũy kế</div>
+        </div>
+      </div>
+
+      <div class="kpi-grid" style="grid-template-columns:repeat(2,1fr); margin-bottom:16px;">
+        <div class="kpi-card success"><div class="kpi-label">Tổng Thu trong kỳ (theo bộ lọc)</div><div class="kpi-value" id="finTotalThu">0 ₫</div></div>
+        <div class="kpi-card warn"><div class="kpi-label">Tổng Chi trong kỳ (theo bộ lọc)</div><div class="kpi-value" id="finTotalChi">0 ₫</div></div>
       </div>
 
       <div class="table-wrap">
@@ -4069,6 +4102,28 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
   document.getElementById('finTotalChi').textContent = formatVND(totalChi);
   document.getElementById('finRec').textContent = formatVND(data.debtSummary?.total_receivable || 0);
   document.getElementById('finPay').textContent = formatVND(data.debtSummary?.total_payable || 0);
+  const cashBal = Number(data.debtSummary?.cash_balance || 0);
+  const bankBal = Number(data.debtSummary?.bank_balance || 0);
+  const cashEl = document.getElementById('finCashBal');
+  const bankEl = document.getElementById('finBankBal');
+  if (cashEl) {
+    cashEl.textContent = formatVND(cashBal);
+    cashEl.style.color = cashBal < 0 ? '#dc2626' : '#15803d';
+  }
+  if (bankEl) {
+    bankEl.textContent = formatVND(bankBal);
+    bankEl.style.color = bankBal < 0 ? '#dc2626' : '#1d4ed8';
+  }
+  cachedFundSummary = {
+    cash_opening: Number(data.debtSummary?.cash_opening || 0),
+    bank_opening: Number(data.debtSummary?.bank_opening || 0),
+    cash_balance: cashBal,
+    bank_balance: bankBal,
+    initial_capital: Number(data.debtSummary?.initial_capital || 0),
+    capital_added: Number(data.debtSummary?.capital_added || 0),
+    capital_withdrawn: Number(data.debtSummary?.capital_withdrawn || 0),
+    current_capital: Number(data.debtSummary?.current_capital || 0),
+  };
 
   document.getElementById('finBody').innerHTML = rows.length
     ? rows
@@ -4076,7 +4131,15 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
           let docRef = '<span style="color:#94a3b8;">Thu/Chi ngoài</span>';
           if (r.invoice_no) docRef = `<code>${r.invoice_no}</code>`;
           else if (r.receipt_no) docRef = `<code>${r.receipt_no}</code>`;
-          else if (/công nợ|thu nợ/i.test(r.notes || '') && r.payment_type === 'Thu') {
+          else if (r.voucher_category === 'GopVon') {
+            docRef = '<span class="badge" style="background:#dcfce7;color:#166534;">🏛️ Góp vốn (TK 411)</span>';
+          } else if (r.voucher_category === 'RutVon') {
+            docRef = '<span class="badge" style="background:#fee2e2;color:#991b1b;">🏛️ Rút vốn (TK 411)</span>';
+          } else if (r.voucher_category === 'RutLai') {
+            docRef = '<span class="badge" style="background:#fef3c7;color:#92400e;">💵 Rút lợi nhuận</span>';
+          } else if (r.voucher_category === 'ChuyenQuy' || /chuyển quỹ nội bộ/i.test(r.notes || '')) {
+            docRef = '<span class="badge" style="background:#ede9fe;color:#6d28d9;">🔁 Chuyển quỹ nội bộ</span>';
+          } else if (/công nợ|thu nợ/i.test(r.notes || '') && r.payment_type === 'Thu') {
             docRef = '<span class="badge badge-info" style="background:#e0f2fe;color:#0369a1;">Thu nợ TK 131</span>';
           } else if (/trả nợ/i.test(r.notes || '') && r.payment_type === 'Chi') {
             docRef = '<span class="badge badge-warning">Trả nợ TK 331</span>';
@@ -4151,6 +4214,123 @@ function applyFinanceFilter() {
   );
 }
 
+function openCapitalViewModal() {
+  const s = cachedFundSummary;
+  openModal(
+    '🏛️ Vốn Ban Đầu & Vốn Chủ Sở Hữu Hiện Tại (TK 411)',
+    `
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:14px; margin-bottom:14px;">
+      <div style="font-weight:700; color:#334155; margin-bottom:8px; font-size:13px;">1. Vốn góp ban đầu (Mốc đầu kỳ cố định)</div>
+      <div class="summary-row"><span>💵 Tiền mặt tại quỹ ban đầu (TK 111):</span><strong>${formatVND(s.cash_opening)}</strong></div>
+      <div class="summary-row"><span>🏦 Tiền gửi không kỳ hạn ban đầu (TK 112):</span><strong>${formatVND(s.bank_opening)}</strong></div>
+      <div class="summary-row" style="border-top:1px dashed #cbd5e1; padding-top:6px; margin-top:6px;">
+        <span><strong>Tổng vốn góp ban đầu:</strong></span>
+        <strong style="color:#0f172a;">${formatVND(s.initial_capital)}</strong>
+      </div>
+    </div>
+
+    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:14px; margin-bottom:12px;">
+      <div style="font-weight:700; color:#334155; margin-bottom:8px; font-size:13px;">2. Biến động góp / rút vốn qua chứng từ Thu – Chi</div>
+      <div class="summary-row"><span>➕ Tổng góp thêm vốn (Phiếu Thu):</span><strong style="color:#16a34a;">+${formatVND(s.capital_added)}</strong></div>
+      <div class="summary-row"><span>➖ Tổng rút bớt vốn (Phiếu Chi):</span><strong style="color:#dc2626;">-${formatVND(s.capital_withdrawn)}</strong></div>
+      <div class="summary-row total" style="border-top:1px solid #cbd5e1; padding-top:8px; margin-top:8px;">
+        <span>Vốn chủ sở hữu hiện tại (TK 411):</span>
+        <strong style="color:#1d4ed8; font-size:17px;">${formatVND(s.current_capital)}</strong>
+      </div>
+    </div>
+
+    <div style="font-size:12px; color:#64748b; line-height:1.5;">
+      * Vốn ban đầu là số liệu lịch sử cố định không cho sửa tay. Khi Admin lập <strong>Phiếu Thu (Góp vốn)</strong> hoặc <strong>Phiếu Chi (Rút vốn)</strong>, số dư Vốn chủ sở hữu (TK 411) và Tiền quỹ (TK 111/112) sẽ tự động cập nhật đồng bộ. (Rút lợi nhuận chỉ giảm tiền quỹ, không trừ vào vốn góp).
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-primary" onclick="closeModal()">Đóng</button>
+    </div>`
+  );
+}
+
+function openFundTransferModal() {
+  openModal(
+    '🔁 Chuyển Quỹ Nội Bộ (TK 111 ↔ TK 112)',
+    `
+    <form onsubmit="submitFundTransfer(event)">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:10px 12px; border-radius:8px; font-size:12.5px;">
+          <div style="color:#166534;">💵 Tiền mặt tại quỹ (TK 111)</div>
+          <strong style="font-size:15px; color:#15803d;">${formatVND(cachedFundSummary.cash_balance)}</strong>
+        </div>
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:10px 12px; border-radius:8px; font-size:12.5px;">
+          <div style="color:#1e40af;">🏦 Tiền gửi không kỳ hạn (TK 112)</div>
+          <strong style="font-size:15px; color:#1d4ed8;">${formatVND(cachedFundSummary.bank_balance)}</strong>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Chiều chuyển quỹ *</label>
+        <select id="ftDirection" class="form-control">
+          <option value="CASH_TO_BANK">💵 Tiền mặt (TK 111) → 🏦 Tiền gửi không kỳ hạn (TK 112)</option>
+          <option value="BANK_TO_CASH">🏦 Tiền gửi không kỳ hạn (TK 112) → 💵 Tiền mặt (TK 111)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Số tiền chuyển (VNĐ) *</label>
+        <input type="number" min="1000" id="ftAmount" class="form-control" placeholder="VD: 10000000" required />
+      </div>
+      <div class="form-group">
+        <label>Ghi chú chứng từ</label>
+        <input type="text" id="ftNotes" class="form-control" placeholder="VD: Nộp tiền mặt vào tài khoản ngân hàng / Rút tiền mặt về quỹ..." />
+      </div>
+      <div style="font-size:12px; color:#64748b; margin-bottom:8px;">
+        * Hệ thống sẽ tự động lập 1 cặp Phiếu Chi (quỹ nguồn) và Phiếu Thu (quỹ đích) đối ứng nhau.
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">🔁 Xác nhận Chuyển Quỹ</button>
+      </div>
+    </form>`
+  );
+}
+
+async function submitFundTransfer(e) {
+  e.preventDefault();
+  try {
+    const res = await apiFetch('/api/funds/transfer', {
+      method: 'POST',
+      body: JSON.stringify({
+        direction: document.getElementById('ftDirection').value,
+        amount: Number(document.getElementById('ftAmount').value),
+        notes: document.getElementById('ftNotes').value,
+      }),
+    });
+    closeModal();
+    showToast(`${res.message} (${res.out_no} / ${res.in_no})`);
+    applyFinanceFilter();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function getPaymentVoucherCatOptions(type) {
+  const isAdmin = currentUser && currentUser.role === 'Admin';
+  if (type === 'Thu') {
+    return `
+      <option value="ThuChiKhac">Thu hoạt động / Thu khác (Phí dịch vụ, thu ngoài...)</option>
+      ${isAdmin ? '<option value="GopVon">🏛️ Góp thêm vốn chủ sở hữu (Tăng TK 411)</option>' : ''}
+    `;
+  }
+  return `
+    <option value="ThuChiKhac">Chi vận hành / Chi phí khác (Điện, mặt bằng, lương...)</option>
+    ${isAdmin ? '<option value="RutVon">🏛️ Rút bớt vốn chủ sở hữu (Giảm TK 411)</option>' : ''}
+    ${isAdmin ? '<option value="RutLai">💵 Rút lợi nhuận / Chia lãi (Chỉ giảm Quỹ)</option>' : ''}
+  `;
+}
+
+function onPaymentVoucherTypeChange() {
+  const type = document.getElementById('pvType')?.value || 'Thu';
+  const catSel = document.getElementById('pvCategory');
+  if (catSel) {
+    catSel.innerHTML = getPaymentVoucherCatOptions(type);
+  }
+}
+
 function openPaymentVoucherModal(defaultType = 'Thu') {
   openModal(
     `Lập ${defaultType === 'Thu' ? 'Phiếu Thu' : 'Phiếu Chi'} Quỹ`,
@@ -4159,7 +4339,7 @@ function openPaymentVoucherModal(defaultType = 'Thu') {
       <div class="form-grid-2">
         <div class="form-group">
           <label>Loại phiếu *</label>
-          <select id="pvType" class="form-control">
+          <select id="pvType" class="form-control" onchange="onPaymentVoucherTypeChange()">
             <option value="Thu" ${defaultType === 'Thu' ? 'selected' : ''}>Phiếu Thu (PT)</option>
             <option value="Chi" ${defaultType === 'Chi' ? 'selected' : ''}>Phiếu Chi (PC)</option>
           </select>
@@ -4167,11 +4347,17 @@ function openPaymentVoucherModal(defaultType = 'Thu') {
         <div class="form-group">
           <label>Hình thức thanh toán *</label>
           <select id="pvMethod" class="form-control">
-            <option value="TienMat">💵 Tiền mặt</option>
-            <option value="ChuyenKhoan">🏦 Chuyển khoản</option>
-            <option value="QuetThe">💳 Quẹt thẻ</option>
+            <option value="TienMat">💵 Tiền mặt (TK 111)</option>
+            <option value="ChuyenKhoan">🏦 Tiền gửi không kỳ hạn (TK 112)</option>
+            <option value="QuetThe">💳 Quẹt thẻ (TK 112)</option>
           </select>
         </div>
+      </div>
+      <div class="form-group">
+        <label>Phân loại nghiệp vụ *</label>
+        <select id="pvCategory" class="form-control">
+          ${getPaymentVoucherCatOptions(defaultType)}
+        </select>
       </div>
       <div class="form-group">
         <label>Số tiền (VNĐ) *</label>
@@ -4179,7 +4365,7 @@ function openPaymentVoucherModal(defaultType = 'Thu') {
       </div>
       <div class="form-group">
         <label>Nội dung / Lý do Thu - Chi *</label>
-        <input type="text" id="pvNotes" class="form-control" placeholder="VD: Chi tiền điện showroom, Thu phí lắp đặt..." required />
+        <input type="text" id="pvNotes" class="form-control" placeholder="VD: Chi tiền điện showroom, Góp thêm vốn lưu động..." required />
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
@@ -4197,6 +4383,7 @@ async function submitPaymentVoucher(e) {
       body: JSON.stringify({
         payment_type: document.getElementById('pvType').value,
         payment_method: document.getElementById('pvMethod').value,
+        voucher_category: document.getElementById('pvCategory')?.value || 'ThuChiKhac',
         amount: Number(document.getElementById('pvAmount').value),
         notes: document.getElementById('pvNotes').value,
       }),
@@ -4726,9 +4913,11 @@ async function printAccountingReport() {
       <tr><td class="center">6</td><td>Tổng tiền thực thu bán hàng</td><td class="right">${formatVND(collected)}</td><td>Tiền khách đã thanh toán</td></tr>
       <tr><td class="center">7</td><td>Tổng giá trị nhập hàng trong kỳ</td><td class="right">${formatVND(purTotal)}</td><td>${Number(s.receipt_count || 0)} phiếu nhập (Đã trả: ${formatVND(purPaid)})</td></tr>
       <tr class="section-row"><td colspan="4">B. Số dư tại thời điểm xuất báo cáo (${todayVN})</td></tr>
-      <tr><td class="center">8</td><td>Giá trị tồn kho cuối kỳ</td><td class="right bold">${formatVND(invValue)}</td><td>${Number(s.total_units || 0)} sản phẩm (${Number(s.safe_sku || 0)}/${Number(s.total_sku || 0)} mã an toàn)</td></tr>
-      <tr><td class="center">9</td><td>Tổng công nợ Phải thu khách hàng (TK 131)</td><td class="right bold">${formatVND(receivable)}</td><td>${custDebts.length} khách hàng có dư nợ</td></tr>
-      <tr><td class="center">10</td><td>Tổng công nợ Phải trả nhà cung cấp (TK 331)</td><td class="right bold">${formatVND(payable)}</td><td>${supDebts.length} nhà cung cấp có dư nợ</td></tr>
+      <tr><td class="center">8</td><td>Tiền mặt tại quỹ (TK 111)</td><td class="right bold">${formatVND(s.cash_balance || 0)}</td><td>Số dư lũy kế (Đầu kỳ: ${formatVND(s.cash_opening || 0)})</td></tr>
+      <tr><td class="center">9</td><td>Tiền gửi không kỳ hạn (TK 112)</td><td class="right bold">${formatVND(s.bank_balance || 0)}</td><td>Số dư lũy kế (Đầu kỳ: ${formatVND(s.bank_opening || 0)})</td></tr>
+      <tr><td class="center">10</td><td>Giá trị tồn kho cuối kỳ</td><td class="right bold">${formatVND(invValue)}</td><td>${Number(s.total_units || 0)} sản phẩm (${Number(s.safe_sku || 0)}/${Number(s.total_sku || 0)} mã an toàn)</td></tr>
+      <tr><td class="center">11</td><td>Tổng công nợ Phải thu khách hàng (TK 131)</td><td class="right bold">${formatVND(receivable)}</td><td>${custDebts.length} khách hàng có dư nợ</td></tr>
+      <tr><td class="center">12</td><td>Tổng công nợ Phải trả nhà cung cấp (TK 331)</td><td class="right bold">${formatVND(payable)}</td><td>${supDebts.length} nhà cung cấp có dư nợ</td></tr>
     </tbody>
   </table>
   <p class="note">* Ghi chú: Lợi nhuận gộp bán hàng chưa khấu trừ các khoản chi phí quản lý/vận hành ngoài hóa đơn (điện, mặt bằng, lương) trong Sổ quỹ.</p>

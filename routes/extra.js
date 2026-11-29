@@ -1,5 +1,6 @@
 const express = require('express');
 const pool = require('../db');
+const { getFundBalances, assertSufficientFundBalance } = require('../utils/funds');
 
 const router = express.Router();
 
@@ -51,7 +52,7 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
     const hasFilter = Boolean((req.query.q || '').trim() || type || method || from || to);
     const rowLimit = hasFilter ? 200 : 50;
 
-    const [rowsRes, debtRes] = await Promise.all([
+    const [rowsRes, debtRes, fundBalances] = await Promise.all([
       pool.query(
         `SELECT pm.*, u.full_name AS staff_name, i.invoice_no, pr.receipt_no
          FROM payments pm
@@ -68,35 +69,114 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
           (SELECT COALESCE(SUM(debt_amount), 0) FROM customers) AS total_receivable,
           (SELECT COALESCE(SUM(payable_balance), 0) FROM suppliers) AS total_payable
       `),
+      getFundBalances(),
     ]);
 
     res.json({
       payments: rowsRes.rows,
-      debtSummary: debtRes.rows[0],
+      debtSummary: { ...debtRes.rows[0], ...fundBalances },
     });
   } catch (err) {
     res.status(500).json({ error: 'Lỗi tải sổ quỹ Thu - Chi.' });
   }
 });
 
-router.post('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
+// Chuyển quỹ nội bộ giữa Tiền mặt (TK 111) và Tiền gửi không kỳ hạn (TK 112)
+router.post('/funds/transfer', requireRole('Admin', 'KeToan'), async (req, res) => {
+  const client = await pool.connect();
   try {
-    const { payment_type, amount, payment_method, notes } = req.body;
+    const { direction, amount, notes } = req.body;
     const amt = Number(amount);
+    if (!['CASH_TO_BANK', 'BANK_TO_CASH'].includes(direction) || isNaN(amt) || amt <= 0) {
+      return res.status(400).json({ error: 'Vui lòng chọn chiều chuyển quỹ hợp lệ và số tiền > 0.' });
+    }
+
+    const isCashToBank = direction === 'CASH_TO_BANK';
+    const srcMethod = isCashToBank ? 'TienMat' : 'ChuyenKhoan';
+    const dstMethod = isCashToBank ? 'ChuyenKhoan' : 'TienMat';
+    const routeLabel = isCashToBank
+      ? 'Tiền mặt (TK 111) → Tiền gửi không kỳ hạn (TK 112)'
+      : 'Tiền gửi không kỳ hạn (TK 112) → Tiền mặt (TK 111)';
+    const userNote = (notes || '').trim();
+    const noteSuffix = userNote ? ` (${userNote})` : '';
+
+    await client.query('BEGIN');
+    await assertSufficientFundBalance(client, srcMethod, amt);
+
+    const outNo = genDocNo('PC');
+    const inNo = genDocNo('PT');
+
+    await client.query(
+      `INSERT INTO payments (payment_no, payment_type, voucher_category, user_id, amount, payment_method, notes)
+       VALUES ($1, 'Chi', 'ChuyenQuy', $2, $3, $4, $5)`,
+      [outNo, req.session.user.user_id, amt, srcMethod, `Chuyển quỹ nội bộ: ${routeLabel}${noteSuffix}`]
+    );
+    await client.query(
+      `INSERT INTO payments (payment_no, payment_type, voucher_category, user_id, amount, payment_method, notes)
+       VALUES ($1, 'Thu', 'ChuyenQuy', $2, $3, $4, $5)`,
+      [inNo, req.session.user.user_id, amt, dstMethod, `Nhận chuyển quỹ nội bộ: ${routeLabel}${noteSuffix}`]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      message: `Đã chuyển quỹ ${amt.toLocaleString('vi-VN')} ₫ (${routeLabel}) thành công!`,
+      out_no: outNo,
+      in_no: inNo,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    res.status(500).json({ error: 'Lỗi thực hiện chuyển quỹ nội bộ.' });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { payment_type, payment_method, notes, voucher_category } = req.body;
+    const amt = Number(req.body.amount);
     if (!['Thu', 'Chi'].includes(payment_type) || isNaN(amt) || amt <= 0) {
       return res.status(400).json({ error: 'Loại phiếu phải là Thu/Chi và số tiền > 0.' });
+    }
+    const method = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(payment_method) ? payment_method : 'TienMat';
+
+    const allowedCats = payment_type === 'Thu' ? ['ThuChiKhac', 'GopVon'] : ['ThuChiKhac', 'RutVon', 'RutLai'];
+    const category = allowedCats.includes(voucher_category) ? voucher_category : 'ThuChiKhac';
+    if (category !== 'ThuChiKhac' && req.session.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Chỉ Quản lý (Admin) mới có quyền lập chứng từ Góp vốn / Rút vốn / Rút lãi.' });
+    }
+
+    await client.query('BEGIN');
+    if (payment_type === 'Chi') {
+      await assertSufficientFundBalance(client, method, amt);
+    }
+    if (category === 'RutVon') {
+      const bal = await getFundBalances(client, true);
+      if (amt > bal.current_capital) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Số tiền rút vốn (${amt.toLocaleString('vi-VN')} ₫) vượt quá Vốn chủ sở hữu hiện tại (${bal.current_capital.toLocaleString('vi-VN')} ₫).`,
+        });
+      }
     }
 
     const prefix = payment_type === 'Thu' ? 'PT-' : 'PC-';
     const payNo = prefix + Date.now().toString().slice(-8);
-    const result = await pool.query(
-      `INSERT INTO payments (payment_no, payment_type, user_id, amount, payment_method, notes)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [payNo, payment_type, req.session.user.user_id, amt, payment_method || 'TienMat', (notes || '').trim()]
+    const result = await client.query(
+      `INSERT INTO payments (payment_no, payment_type, voucher_category, user_id, amount, payment_method, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [payNo, payment_type, category, req.session.user.user_id, amt, method, (notes || '').trim()]
     );
+    await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     res.status(500).json({ error: 'Lỗi lập phiếu Thu / Chi.' });
+  } finally {
+    client.release();
   }
 });
 
@@ -228,7 +308,7 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
     const invWhere = invConds.join(' AND ');
     const recWhere = recConds.join(' AND ');
 
-    const [revRes, cogsRes, purRes, stockRes, topRes, debtCustRes, debtSupRes, dailyTrendRes, catRevRes] = await Promise.all([
+    const [revRes, cogsRes, purRes, stockRes, topRes, debtCustRes, debtSupRes, dailyTrendRes, catRevRes, fundBalances] = await Promise.all([
       pool.query(
         `SELECT COALESCE(SUM(i.subtotal), 0) AS subtotal,
                 COALESCE(SUM(i.vat_amount), 0) AS vat_total,
@@ -308,6 +388,7 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
          ORDER BY revenue DESC`,
         invParams
       ),
+      getFundBalances(),
     ]);
 
     const rev = revRes.rows[0];
@@ -321,6 +402,7 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
         gross_profit: grossProfit,
         ...purRes.rows[0],
         ...stockRes.rows[0],
+        ...fundBalances,
       },
       topProducts: topRes.rows,
       debtCustomers: debtCustRes.rows,

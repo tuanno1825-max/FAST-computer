@@ -162,10 +162,11 @@ CREATE TABLE invoice_details (
 
 -- 11. Bảng Thu / Chi & Thanh toán công nợ (Payments)
 CREATE TABLE payments (
-    payment_id     SERIAL PRIMARY KEY,
-    payment_no     VARCHAR(30) NOT NULL UNIQUE,
-    payment_type   VARCHAR(10) NOT NULL CHECK (payment_type IN ('Thu', 'Chi')),
-    invoice_id     INT,
+    payment_id       SERIAL PRIMARY KEY,
+    payment_no       VARCHAR(30) NOT NULL UNIQUE,
+    payment_type     VARCHAR(10) NOT NULL CHECK (payment_type IN ('Thu', 'Chi')),
+    voucher_category VARCHAR(30) NOT NULL DEFAULT 'ThuChiKhac' CHECK (voucher_category IN ('ThuChiKhac', 'GopVon', 'RutVon', 'RutLai', 'ChuyenQuy')),
+    invoice_id       INT,
     receipt_id     INT,
     user_id        INT NOT NULL,
     amount         NUMERIC(15, 2) NOT NULL CHECK (amount > 0),
@@ -191,6 +192,18 @@ CREATE TABLE stock_adjustments (
     CONSTRAINT fk_adjustments_product FOREIGN KEY (product_id) REFERENCES products(product_id) ON UPDATE CASCADE ON DELETE RESTRICT,
     CONSTRAINT fk_adjustments_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE RESTRICT
 );
+
+-- 13. Bảng Số dư vốn quỹ đầu kỳ (TK 111 Tiền mặt & TK 112 Tiền gửi không kỳ hạn)
+CREATE TABLE fund_accounts (
+    fund_code       VARCHAR(20) PRIMARY KEY,
+    fund_name       VARCHAR(100) NOT NULL,
+    opening_balance NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO fund_accounts (fund_code, fund_name, opening_balance) VALUES
+('TK111', 'Tiền mặt (TK 111)', 50000000),
+('TK112', 'Tiền gửi không kỳ hạn (TK 112)', 500000000);
 
 -- ============================================================================
 -- DỮ LIỆU MẪU KHỞI TẠO (5 thành viên nhóm - Mật khẩu mặc định: 123456)

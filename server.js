@@ -575,6 +575,24 @@ async function ensureSchemaMigrations() {
       END $$;
     `);
     await pool.query(`
+      ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS voucher_category VARCHAR(30) NOT NULL DEFAULT 'ThuChiKhac'
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS fund_accounts (
+        fund_code       VARCHAR(20) PRIMARY KEY,
+        fund_name       VARCHAR(100) NOT NULL,
+        opening_balance NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+        updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT INTO fund_accounts (fund_code, fund_name, opening_balance) VALUES
+      ('TK111', 'Tiền mặt (TK 111)', 50000000),
+      ('TK112', 'Tiền gửi không kỳ hạn (TK 112)', 200000000)
+      ON CONFLICT (fund_code) DO NOTHING
+    `);
+    await pool.query(`
       UPDATE invoices
       SET sales_channel = 'Online'
       WHERE sales_channel = 'TaiQuay' AND COALESCE(notes, '') LIKE '[Đặt Online%'
@@ -595,6 +613,24 @@ async function ensureSchemaMigrations() {
         ADD CONSTRAINT purchase_receipts_warehouse_status_check
         CHECK (warehouse_status IN ('ChoDuyet', 'ChoNhapKho', 'DaNhapKho'));
       END $$;
+    `);
+    await pool.query(`
+      ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS voucher_category VARCHAR(30) NOT NULL DEFAULT 'ThuChiKhac'
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS fund_accounts (
+        fund_code       VARCHAR(20) PRIMARY KEY,
+        fund_name       VARCHAR(100) NOT NULL,
+        opening_balance NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+        updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT INTO fund_accounts (fund_code, fund_name, opening_balance) VALUES
+      ('TK111', 'Tiền mặt (TK 111)', 50000000),
+      ('TK112', 'Tiền gửi không kỳ hạn (TK 112)', 200000000)
+      ON CONFLICT (fund_code) DO NOTHING
     `);
     await pool.query(`
       UPDATE invoices

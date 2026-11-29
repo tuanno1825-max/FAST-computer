@@ -1,5 +1,6 @@
 const express = require('express');
 const pool = require('../db');
+const { assertSufficientFundBalance } = require('../utils/funds');
 
 const router = express.Router();
 
@@ -581,17 +582,21 @@ router.post('/:id/refund', requireRole('Admin', 'KeToan'), async (req, res) => {
       return res.status(400).json({ error: 'Hóa đơn này đã được lập Phiếu chi hoàn tiền trước đó.' });
     }
 
+    const safeRefundMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(paymentMethod) ? paymentMethod : 'ChuyenKhoan';
+    await assertSufficientFundBalance(client, safeRefundMethod, amount);
+
     const payNo = genDocNo('PC');
     await client.query(
       `INSERT INTO payments (payment_no, payment_type, invoice_id, user_id, amount, payment_method, notes)
        VALUES ($1, 'Chi', $2, $3, $4, $5, $6)`,
-      [payNo, inv.invoice_id, req.session.user.user_id, amount, paymentMethod, notes || `Hoàn tiền trả hàng hóa đơn ${inv.invoice_no}`]
+      [payNo, inv.invoice_id, req.session.user.user_id, amount, safeRefundMethod, notes || `Hoàn tiền trả hàng hóa đơn ${inv.invoice_no}`]
     );
 
     await client.query('COMMIT');
     res.json({ message: `Đã lập Phiếu chi hoàn tiền ${payNo} thành công!`, payment_no: payNo });
   } catch (err) {
     await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     console.error('Refund invoice error:', err);
     res.status(500).json({ error: 'Lỗi lập phiếu chi hoàn tiền.' });
   } finally {

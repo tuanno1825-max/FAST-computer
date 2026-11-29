@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
+const { assertSufficientFundBalance } = require('../utils/funds');
 
 const router = express.Router();
 
@@ -705,6 +706,9 @@ router.post('/suppliers/:id/pay-debt', requireRole('Admin', 'KeToan'), async (re
       return res.status(400).json({ error: `Số tiền trả (${amount.toLocaleString('vi-VN')} ₫) vượt quá số nợ hiện tại (${currentPayable.toLocaleString('vi-VN')} ₫).` });
     }
 
+    const safeMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(paymentMethod) ? paymentMethod : 'ChuyenKhoan';
+    await assertSufficientFundBalance(client, safeMethod, amount);
+
     await client.query('UPDATE suppliers SET payable_balance = payable_balance - $1 WHERE supplier_id = $2', [
       amount,
       sup.supplier_id,
@@ -735,7 +739,6 @@ router.post('/suppliers/:id/pay-debt', requireRole('Admin', 'KeToan'), async (re
     }
 
     const payNo = genDocNo('PC');
-    const safeMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(paymentMethod) ? paymentMethod : 'ChuyenKhoan';
     const defaultNotes =
       paidReceiptNos.length > 0
         ? `Trả nợ nhà cung cấp ${sup.supplier_name} (${paidReceiptNos.join(', ')})`
@@ -750,6 +753,7 @@ router.post('/suppliers/:id/pay-debt', requireRole('Admin', 'KeToan'), async (re
     res.json({ message: 'Đã lập Phiếu Chi trả nợ thành công!', remaining_payable: currentPayable - amount });
   } catch (err) {
     await client.query('ROLLBACK');
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     res.status(500).json({ error: 'Lỗi thanh toán công nợ NCC: ' + err.message });
   } finally {
     client.release();
