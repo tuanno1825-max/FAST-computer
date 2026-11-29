@@ -1924,7 +1924,7 @@ async function viewPurchaseDetail(id) {
         <div class="summary-row"><span>Còn nợ NCC (TK 331):</span><strong style="color:${debt > 0 ? '#dc2626' : '#16a34a'};">${formatVND(debt)}</strong></div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-outline" onclick="printPurchaseReceipt(${r.receipt_id})">🖨️ In Phiếu Nhập Kho</button>
+        <button type="button" class="btn btn-outline" onclick="printPurchaseReceipt(${r.receipt_id})">${r.warehouse_status === 'ChoDuyet' ? '🖨️ In Phiếu Yêu Cầu' : '🖨️ In Phiếu Nhập Kho'}</button>
         <button type="button" class="btn btn-primary" onclick="closeModal()">Đóng</button>
       </div>`,
       true
@@ -1937,9 +1937,28 @@ async function viewPurchaseDetail(id) {
 async function printPurchaseReceipt(id) {
   try {
     const r = await apiFetch(`/api/purchases/${id}`);
+    const isReq = r.warehouse_status === 'ChoDuyet';
+    const docTitle = isReq ? 'PHIẾU YÊU CẦU NHẬP HÀNG' : 'PHIẾU NHẬP KHO';
+    const formCode = isReq ? 'Phiếu đề xuất nội bộ' : 'Mẫu số 01 - VT';
+    const subLine = isReq
+      ? `Ngày đề xuất: ${formatDate(r.receipt_date)} | Trạng thái: Chờ Kế toán / Quản lý duyệt đặt hàng`
+      : `Ngày lập: ${formatDate(r.receipt_date)} | HĐ VAT NCC: ${r.supplier_invoice_no || '---'}`;
+    const summaryRows = isReq
+      ? `<tr><td colspan="6" class="right"><strong>Tổng giá trị đề xuất dự kiến:</strong></td><td class="right"><strong>${formatVND(r.total_amount)}</strong></td></tr>`
+      : `<tr><td colspan="6" class="right"><strong>Tổng cộng tiền hàng:</strong></td><td class="right"><strong>${formatVND(r.total_amount)}</strong></td></tr>
+         <tr><td colspan="6" class="right">Đã thanh toán cho NCC:</td><td class="right">${formatVND(r.paid_amount)}</td></tr>
+         <tr><td colspan="6" class="right">Còn nợ NCC (TK 331):</td><td class="right"><strong>${formatVND(Number(r.total_amount) - Number(r.paid_amount))}</strong></td></tr>`;
+    const sigHtml = isReq
+      ? `<div><strong>Người đề xuất (Thủ kho)</strong><br><em>(Ký, họ tên)</em><br><br><br>${r.staff_name}</div>
+         <div><strong>Kế toán kiểm tra</strong><br><em>(Ký, họ tên)</em></div>
+         <div><strong>Quản lý / Giám đốc duyệt</strong><br><em>(Ký, họ tên)</em></div>`
+      : `<div><strong>Người lập phiếu (Kế toán)</strong><br><em>(Ký, họ tên)</em><br><br><br>${r.staff_name}</div>
+         <div><strong>Người giao hàng</strong><br><em>(Ký, họ tên)</em></div>
+         <div><strong>Thủ kho</strong><br><em>(Ký, họ tên)</em></div>`;
+
     const win = window.open('', '_blank', 'width=850,height=700');
     win.document.write(`
-      <!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><title>Phiếu Nhập Kho ${r.receipt_no}</title>
+      <!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><title>${docTitle} ${r.receipt_no}</title>
       <style>
         body { font-family: 'Times New Roman', serif; padding: 30px; color: #000; }
         .head { display: flex; justify-content: space-between; margin-bottom: 18px; }
@@ -1953,12 +1972,12 @@ async function printPurchaseReceipt(id) {
       </style></head><body>
       <div class="head">
         <div><strong>CỬA HÀNG LINH KIỆN FAST COMPUTER</strong><br>Showroom: Hà Nội | MST: 0108889990</div>
-        <div><strong>Mẫu số 01 - VT</strong><br>Số phiếu: <strong>${r.receipt_no}</strong></div>
+        <div><strong>${formCode}</strong><br>Số phiếu: <strong>${r.receipt_no}</strong></div>
       </div>
-      <h2>PHIẾU NHẬP KHO</h2>
-      <div class="sub">Ngày lập: ${formatDate(r.receipt_date)} | HĐ VAT NCC: ${r.supplier_invoice_no || '---'}</div>
-      <p><strong>Nhà cung cấp:</strong> ${r.supplier_name} — ĐT: ${r.supplier_phone}</p>
-      <p><strong>Địa chỉ:</strong> ${r.supplier_address || '---'} | <strong>Ghi chú:</strong> ${r.notes || 'Nhập hàng kinh doanh'}</p>
+      <h2>${docTitle}</h2>
+      <div class="sub">${subLine}</div>
+      <p><strong>Nhà cung cấp dự kiến:</strong> ${r.supplier_name} — ĐT: ${r.supplier_phone}</p>
+      <p><strong>Địa chỉ:</strong> ${r.supplier_address || '---'} | <strong>Ghi chú:</strong> ${r.notes || (isReq ? 'Đề xuất bổ sung tồn kho' : 'Nhập hàng kinh doanh')}</p>
       <table>
         <thead><tr><th>STT</th><th>Mã SKU</th><th>Tên linh kiện</th><th>ĐVT</th><th class="right">SL</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr></thead>
         <tbody>
@@ -1975,15 +1994,11 @@ async function printPurchaseReceipt(id) {
             </tr>`
             )
             .join('')}
-          <tr><td colspan="6" class="right"><strong>Tổng cộng tiền hàng:</strong></td><td class="right"><strong>${formatVND(r.total_amount)}</strong></td></tr>
-          <tr><td colspan="6" class="right">Đã thanh toán cho NCC:</td><td class="right">${formatVND(r.paid_amount)}</td></tr>
-          <tr><td colspan="6" class="right">Còn nợ NCC (TK 331):</td><td class="right"><strong>${formatVND(Number(r.total_amount) - Number(r.paid_amount))}</strong></td></tr>
+          ${summaryRows}
         </tbody>
       </table>
       <div class="sigs">
-        <div><strong>Người lập phiếu (Kế toán)</strong><br><em>(Ký, họ tên)</em><br><br><br>${r.staff_name}</div>
-        <div><strong>Người giao hàng</strong><br><em>(Ký, họ tên)</em></div>
-        <div><strong>Thủ kho</strong><br><em>(Ký, họ tên)</em></div>
+        ${sigHtml}
       </div>
       <script>window.onload = () => window.print();</script>
       </body></html>
