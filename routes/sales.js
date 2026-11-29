@@ -72,13 +72,14 @@ function requireRole(...roles) {
   };
 }
 
-// Danh sách hóa đơn (Hỗ trợ lọc theo từ khóa, khoảng ngày, trạng thái thanh toán)
+// Danh sách hóa đơn (Hỗ trợ lọc theo từ khóa, khoảng ngày, trạng thái thanh toán, kênh bán)
 router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
   try {
     const q = `%${(req.query.q || '').trim()}%`;
     const from = (req.query.from || '').trim();
     const to = (req.query.to || '').trim();
     const status = (req.query.status || '').trim();
+    const channel = (req.query.channel || '').trim();
 
     const params = [q];
     const where = ['(i.invoice_no ILIKE $1 OR c.customer_name ILIKE $1 OR c.phone ILIKE $1 OR u.full_name ILIKE $1)'];
@@ -91,10 +92,14 @@ router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
       params.push(to);
       where.push(`DATE(i.invoice_date) <= $${params.length}`);
     }
+    if (['TaiQuay', 'Online'].includes(channel)) {
+      params.push(channel);
+      where.push(`i.sales_channel = $${params.length}`);
+    }
     if (status === 'debt') {
       where.push(`i.debt_amount > 0 AND i.payment_status IN ('GhiNo', 'ThanhToanMotPhan')`);
-    } else if (status === 'pending') {
-      where.push(`i.payment_status = 'ChoThanhToan'`);
+    } else if (status === 'pending' || status === 'online_pending') {
+      where.push(`i.payment_status IN ('ChoThanhToan', 'ChoGiaoHang', 'DangGiao')`);
     } else if (status === 'pending_return') {
       where.push(`i.payment_status = 'ChoTraHang'`);
     } else if (status === 'paid') {
@@ -320,8 +325,8 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
 
     const invoiceNo = genDocNo('HD');
     const invRes = await client.query(
-      `INSERT INTO invoices (invoice_no, customer_id, user_id, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+      `INSERT INTO invoices (invoice_no, customer_id, user_id, sales_channel, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes)
+       VALUES ($1, $2, $3, 'TaiQuay', $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         invoiceNo,
         Number(customer_id),
@@ -412,8 +417,9 @@ router.put('/:id/status', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
     if (status === 'ChoTraHang') {
       const noteAppend = `[Yêu cầu Đổi/Trả — Chờ Kho kiểm nhận${reason ? ': ' + reason.trim() : ''}]`;
       const newNotes = inv.notes ? `${inv.notes} | ${noteAppend}` : noteAppend;
-      // Nếu đơn trước đó là ChoThanhToan (online chưa trả tiền) thì xóa debt_amount vì không phải nợ TK 131
-      const nextDebt = inv.payment_status === 'ChoThanhToan' ? 0 : Number(inv.debt_amount);
+      // Đơn Online chưa hoàn tất chưa ghi nhận nợ TK 131 nên đặt debt_amount = 0 khi chuyển chờ trả hàng
+      const isOnlinePending = inv.sales_channel === 'Online' || ['ChoThanhToan', 'ChoGiaoHang', 'DangGiao'].includes(inv.payment_status);
+      const nextDebt = isOnlinePending ? 0 : Number(inv.debt_amount);
 
       const updated = await client.query(
         `UPDATE invoices SET payment_status = 'ChoTraHang', debt_amount = $1, notes = $2 WHERE invoice_id = $3 RETURNING *`,
@@ -438,7 +444,8 @@ router.put('/:id/status', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
     }
     await client.query(`UPDATE warranty_serials SET status = 'TrongKho', invoice_id = NULL WHERE invoice_id = $1`, [inv.invoice_id]);
 
-    if (Number(inv.debt_amount) > 0 && inv.payment_status !== 'ChoThanhToan') {
+    const isOnlinePending = inv.sales_channel === 'Online' || ['ChoThanhToan', 'ChoGiaoHang', 'DangGiao'].includes(inv.payment_status);
+    if (Number(inv.debt_amount) > 0 && !isOnlinePending) {
       await client.query(
         'UPDATE customers SET debt_amount = GREATEST(0, debt_amount - $1) WHERE customer_id = $2',
         [Number(inv.debt_amount), inv.customer_id]
@@ -639,6 +646,75 @@ router.put('/:id/serials', requireRole('Admin', 'BanHang', 'KeToan', 'ThuKho'), 
   }
 });
 
+// Bàn giao đơn Online COD cho đơn vị vận chuyển (ChoGiaoHang -> DangGiao)
+router.post('/:id/ship', requireRole('Admin', 'BanHang', 'ThuKho'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const invRes = await client.query('SELECT * FROM invoices WHERE invoice_id = $1 FOR UPDATE', [req.params.id]);
+    if (invRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Không tìm thấy hóa đơn.' });
+    }
+    const inv = invRes.rows[0];
+    if (inv.sales_channel !== 'Online' || inv.payment_status !== 'ChoGiaoHang' || Number(inv.paid_amount) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Chỉ đơn Online COD đang chờ giao mới chuyển được sang Đang giao ĐVVC.' });
+    }
+    const noteAppend = '[Đã bàn giao ĐVVC — Đang giao COD]';
+    const newNotes = inv.notes ? `${inv.notes} | ${noteAppend}` : noteAppend;
+    const updated = await client.query(
+      `UPDATE invoices SET payment_status = 'DangGiao', notes = $1 WHERE invoice_id = $2 RETURNING *`,
+      [newNotes, inv.invoice_id]
+    );
+    await client.query('COMMIT');
+    res.json({ message: `Đã bàn giao đơn ${inv.invoice_no} cho đơn vị vận chuyển (Đang giao COD)!`, invoice: updated.rows[0] });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Ship invoice error:', err);
+    res.status(500).json({ error: 'Lỗi cập nhật trạng thái giao hàng.' });
+  } finally {
+    client.release();
+  }
+});
+
+// Xác nhận đã giao hàng thành công cho đơn Online đã nhận chuyển khoản trước (ChoGiaoHang -> DaThanhToan, ghi nhận Doanh thu)
+router.post('/:id/deliver', requireRole('Admin', 'BanHang', 'ThuKho', 'KeToan'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const invRes = await client.query('SELECT * FROM invoices WHERE invoice_id = $1 FOR UPDATE', [req.params.id]);
+    if (invRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Không tìm thấy hóa đơn.' });
+    }
+    const inv = invRes.rows[0];
+    if (
+      inv.sales_channel !== 'Online' ||
+      inv.payment_status !== 'ChoGiaoHang' ||
+      Number(inv.debt_amount) > 0 ||
+      Number(inv.paid_amount) <= 0
+    ) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Chỉ áp dụng cho đơn Online đã nhận chuyển khoản trước và đang chờ giao hàng.' });
+    }
+    const noteAppend = '[Đã giao hàng thành công — Ghi nhận doanh thu]';
+    const newNotes = inv.notes ? `${inv.notes} | ${noteAppend}` : noteAppend;
+    const updated = await client.query(
+      `UPDATE invoices SET payment_status = 'DaThanhToan', notes = $1 WHERE invoice_id = $2 RETURNING *`,
+      [newNotes, inv.invoice_id]
+    );
+    await client.query('COMMIT');
+    res.json({ message: `Đã xác nhận giao thành công đơn ${inv.invoice_no} và ghi nhận doanh thu!`, invoice: updated.rows[0] });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Deliver invoice error:', err);
+    res.status(500).json({ error: 'Lỗi xác nhận giao hàng.' });
+  } finally {
+    client.release();
+  }
+});
+
 // Xác nhận thu tiền / gạch nợ trực tiếp trên 1 hóa đơn (đơn online COD / CK hoặc hóa đơn ghi nợ)
 router.post('/:id/collect', requireRole('Admin', 'BanHang', 'KeToan'), async (req, res) => {
   const client = await pool.connect();
@@ -680,36 +756,32 @@ router.post('/:id/collect', requireRole('Admin', 'BanHang', 'KeToan'), async (re
     const rawMethod = paymentMethod || inv.payment_method;
     const finalMethod = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(rawMethod) ? rawMethod : 'ChuyenKhoan';
     const newDebt = currentDebt - amount;
-    const newStatus = newDebt === 0 ? 'DaThanhToan' : 'ThanhToanMotPhan';
 
-    // Nếu trước đó là đơn Online (ChoThanhToan, chưa hạch toán nợ vào TK 131):
-    // - Thu đủ (newDebt === 0) -> không đổi customers.debt_amount
-    // - Thu một phần (newDebt > 0) -> kiểm tra hạn mức & cộng phần còn nợ newDebt vào TK 131
-    if (inv.payment_status === 'ChoThanhToan') {
+    const isOnlineOrder =
+      inv.sales_channel === 'Online' || ['ChoThanhToan', 'ChoGiaoHang', 'DangGiao'].includes(inv.payment_status);
+
+    let newStatus;
+    let defaultReceiptNote;
+
+    if (isOnlineOrder) {
       if (newDebt > 0) {
-        if (inv.customer_id === 1) {
-          await client.query('ROLLBACK');
-          return res.status(400).json({ error: 'Khách lẻ tại quầy (#1) không được phép ghi nợ phần còn lại.' });
-        }
-        const custRes = await client.query(
-          'SELECT customer_name, debt_amount, credit_limit FROM customers WHERE customer_id = $1 FOR UPDATE',
-          [inv.customer_id]
-        );
-        const cust = custRes.rows[0];
-        const nextCustDebt = Number(cust.debt_amount) + newDebt;
-        const limit = Number(cust.credit_limit || 0);
-        if (nextCustDebt > limit) {
-          await client.query('ROLLBACK');
-          return res.status(400).json({
-            error: `Vượt hạn mức công nợ của "${cust.customer_name}"! Phần còn lại (${newDebt.toLocaleString('vi-VN')} ₫) khiến tổng nợ vượt hạn mức ${limit.toLocaleString('vi-VN')} ₫.`,
-          });
-        }
-        await client.query('UPDATE customers SET debt_amount = debt_amount + $1 WHERE customer_id = $2', [
-          newDebt,
-          inv.customer_id,
-        ]);
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Đơn đặt hàng Online không được phép ghi nợ. Vui lòng thu đủ 100% (${currentDebt.toLocaleString('vi-VN')} ₫).`,
+        });
+      }
+      if (inv.payment_status === 'ChoThanhToan') {
+        // Đã nhận chuyển khoản ứng trước -> chuyển sang Chờ giao hàng (chưa ghi nhận Doanh thu)
+        newStatus = 'ChoGiaoHang';
+        defaultReceiptNote = `Nhận tiền chuyển khoản ứng trước đơn Online ${inv.invoice_no}`;
+      } else {
+        // Đơn Online COD (ChoGiaoHang / DangGiao) -> Giao thành công & đối soát thu tiền COD -> Ghi nhận Doanh thu
+        newStatus = 'DaThanhToan';
+        defaultReceiptNote = `Thu tiền đối soát COD đơn Online ${inv.invoice_no}`;
       }
     } else {
+      newStatus = newDebt === 0 ? 'DaThanhToan' : 'ThanhToanMotPhan';
+      defaultReceiptNote = `Xác nhận thu tiền hóa đơn ${inv.invoice_no}`;
       await client.query(
         'UPDATE customers SET debt_amount = GREATEST(0, debt_amount - $1) WHERE customer_id = $2',
         [amount, inv.customer_id]
@@ -748,12 +820,19 @@ router.post('/:id/collect', requireRole('Admin', 'BanHang', 'KeToan'), async (re
         req.session.user.user_id,
         amount,
         finalMethod,
-        notes || `Xác nhận thu tiền hóa đơn ${inv.invoice_no}`,
+        notes || defaultReceiptNote,
       ]
     );
 
     await client.query('COMMIT');
-    res.json({ message: 'Đã xác nhận thu tiền và lập Phiếu thu thành công!', invoice: updated.rows[0], payment_no: payNo });
+    res.json({
+      message:
+        newStatus === 'ChoGiaoHang'
+          ? 'Đã xác nhận nhận chuyển khoản (tiền ứng trước) và lập Phiếu thu! Đơn chuyển sang Chờ giao hàng.'
+          : 'Đã xác nhận thu tiền và lập Phiếu thu thành công!',
+      invoice: updated.rows[0],
+      payment_no: payNo,
+    });
   } catch (err) {
     await client.query('ROLLBACK');
     if (err.status === 400) return res.status(400).json({ error: err.message });

@@ -351,20 +351,27 @@ async function submitOrder(e) {
           <div><strong>Số tài khoản:</strong> <code>2122001888888</code> — PHAM ANH TUAN</div>
           <div><strong>Số tiền:</strong> <strong style="color:#2563eb;">${formatVND(data.total_amount)}</strong></div>
           <div><strong>Nội dung CK:</strong> <code style="background:#dbeafe; color:#1d4ed8; padding:2px 6px; border-radius:4px; font-weight:700;">${data.invoice_no}</code></div>
-          <div style="color:#b45309; margin-top:8px; font-size:12px;">⏳ Đơn hàng đang ở trạng thái <strong>Chờ xác nhận thanh toán</strong>. Kế toán sẽ đối chiếu và xác nhận ngay khi nhận được tiền.</div>
+          <div style="color:#b45309; margin-top:8px; font-size:12px;">⏳ Đơn hàng đang ở trạng thái <strong>Chờ xác nhận thanh toán</strong>. Sau khi chuyển khoản xong, bạn bấm nút <strong>Tôi đã chuyển khoản</strong> bên dưới để nhân viên kiểm tra và xác nhận nhé.</div>
         </div>`
-      : `<p style="font-size:13px; color:#b45309; margin-top:8px;">💵 Đơn hàng <strong>COD (Chờ thu tiền)</strong> đã được ghi nhận. Bạn vui lòng thanh toán <strong>${formatVND(data.total_amount)}</strong> cho nhân viên giao hàng khi nhận hàng.</p>`;
+      : `<p style="font-size:13px; color:#b45309; margin-top:8px;">💵 Đơn hàng <strong>COD (Chờ giao hàng)</strong> đã được ghi nhận. Bạn vui lòng thanh toán <strong>${formatVND(data.total_amount)}</strong> cho nhân viên giao hàng khi nhận hàng.</p>`;
+
+    const modalActionsHtml = isTransfer
+      ? `<div style="display:flex; justify-content:center; gap:10px; margin-top:14px; flex-wrap:wrap;">
+          <button class="btn btn-outline" onclick="closeShopModal()">Để sau / Đóng</button>
+          <button class="btn btn-primary" style="background:#16a34a; border-color:#16a34a;" onclick="confirmCustomerTransferred(${data.invoice_id}, '${data.invoice_no}', ${data.total_amount})">✅ Tôi đã chuyển khoản</button>
+        </div>`
+      : `<button class="btn btn-primary" style="margin-top:14px;" onclick="closeShopModal()">Đóng</button>`;
 
     openShopModal(
-      'Đặt hàng thành công!',
+      isTransfer ? 'Đơn hàng đã được tạo — Vui lòng chuyển khoản' : 'Đặt hàng thành công!',
       `<div style="text-align:center; padding:12px 0;">
-        <div style="font-size:40px; margin-bottom:8px;">✅</div>
-        <h3>Cảm ơn bạn đã đặt hàng tại FAST Computer!</h3>
+        <div style="font-size:40px; margin-bottom:8px;">${isTransfer ? '⏳' : '✅'}</div>
+        <h3>${isTransfer ? 'Vui lòng hoàn tất chuyển khoản cho đơn hàng!' : 'Cảm ơn bạn đã đặt hàng tại FAST Computer!'}</h3>
         <p style="margin:8px 0; color:#64748b;">Mã hóa đơn của bạn là: <strong>${data.invoice_no}</strong></p>
         <p style="font-size:18px; font-weight:700; color:#2563eb;">Tổng tiền: ${formatVND(data.total_amount)}</p>
         ${paymentGuideHtml}
         <p style="font-size:12px; color:#64748b; margin-top:10px;">Tồn kho đã được giữ cho đơn hàng của bạn và chuyển về bộ phận Kế toán / Kho.</p>
-        <button class="btn btn-primary" style="margin-top:14px;" onclick="closeShopModal()">Đóng</button>
+        ${modalActionsHtml}
       </div>`
     );
   } catch (err) {
@@ -372,6 +379,26 @@ async function submitOrder(e) {
     btn.disabled = false;
     btn.textContent = 'Xác nhận Đặt hàng';
   }
+}
+
+async function confirmCustomerTransferred(invoiceId, invoiceNo, totalAmount) {
+  try {
+    await fetch(`/api/shop/orders/${invoiceId}/notify-transfer`, { method: 'POST' });
+  } catch (e) {
+    // Bỏ qua lỗi mạng phụ để không làm gián đoạn trải nghiệm khách hàng
+  }
+  openShopModal(
+    'Đã ghi nhận thông báo chuyển khoản!',
+    `<div style="text-align:center; padding:14px 8px;">
+      <div style="font-size:46px; margin-bottom:10px;">✅</div>
+      <h3>Cảm ơn bạn đã chuyển khoản!</h3>
+      <p style="margin:8px 0; color:#64748b;">Mã hóa đơn: <strong>${invoiceNo}</strong> — Số tiền: <strong style="color:#2563eb;">${formatVND(totalAmount)}</strong></p>
+      <div style="margin:14px auto 0; max-width:380px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:14px; color:#166534; font-size:13.5px; line-height:1.55;">
+        Nhân viên của <strong>FAST Computer</strong> đang đối chiếu giao dịch ngân hàng và sẽ sớm liên hệ xác nhận qua số điện thoại của bạn trước khi tiến hành giao hàng.
+      </div>
+      <button class="btn btn-primary" style="margin-top:16px;" onclick="closeShopModal()">Hoàn tất / Tiếp tục mua sắm</button>
+    </div>`
+  );
 }
 
 document.getElementById('shopSearch').addEventListener('keydown', (e) => {

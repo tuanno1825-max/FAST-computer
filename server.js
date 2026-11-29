@@ -214,7 +214,7 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
            COALESCE(SUM(total_amount), 0) AS total_revenue,
            COUNT(*) AS total_invoices
          FROM invoices
-         WHERE payment_status NOT IN ('DaHuy', 'DaDoiTra', 'ChoTraHang')${invDateCond}`,
+         WHERE payment_status NOT IN ('DaHuy', 'DaDoiTra', 'ChoTraHang', 'ChoThanhToan', 'ChoGiaoHang', 'DangGiao')${invDateCond}`,
         invParams
       ),
       pool.query(`
@@ -234,7 +234,7 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
         LIMIT 8
       `),
       pool.query(
-        `SELECT i.invoice_id, i.invoice_no, i.invoice_date, i.total_amount, i.paid_amount, i.debt_amount, i.payment_status,
+        `SELECT i.invoice_id, i.invoice_no, i.invoice_date, i.total_amount, i.paid_amount, i.debt_amount, i.payment_status, i.sales_channel,
                 c.customer_name, u.full_name AS staff_name
          FROM invoices i
          JOIN customers c ON i.customer_id = c.customer_id
@@ -402,7 +402,7 @@ app.post('/api/shop/checkout', async (req, res) => {
       }
     } else {
       const newCust = await client.query(
-        'INSERT INTO customers (customer_name, phone, address) VALUES ($1, $2, $3) RETURNING customer_id',
+        'INSERT INTO customers (customer_name, phone, address, credit_limit) VALUES ($1, $2, $3, 0) RETURNING customer_id',
         [customer_name.trim(), cleanPhone, (address || '').trim()]
       );
       customerId = newCust.rows[0].customer_id;
@@ -450,11 +450,12 @@ app.post('/api/shop/checkout', async (req, res) => {
     );
     const staffId = staffRes.rows[0].user_id;
 
-    // Ghi nhận hóa đơn online ở trạng thái Chờ thanh toán (không cộng vào công nợ mua chịu TK 131)
+    // Đơn Online: COD bắt đầu từ ChoGiaoHang; Chuyển khoản bắt đầu từ ChoThanhToan (đều chưa tính doanh thu & chưa vào TK 131)
+    const initialStatus = payMethod === 'TienMat' ? 'ChoGiaoHang' : 'ChoThanhToan';
     const invRes = await client.query(
-      `INSERT INTO invoices (invoice_no, customer_id, user_id, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_status, payment_method, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, 0, $6, 'ChoThanhToan', $7, $8) RETURNING *`,
-      [invoiceNo, customerId, staffId, subtotal, vatAmount, totalAmount, payMethod, fullNotes]
+      `INSERT INTO invoices (invoice_no, customer_id, user_id, sales_channel, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes)
+       VALUES ($1, $2, $3, 'Online', $4, $5, $6, 0, $6, $7, $8, $9) RETURNING *`,
+      [invoiceNo, customerId, staffId, subtotal, vatAmount, totalAmount, payMethod, initialStatus, fullNotes]
     );
     const invoice = invRes.rows[0];
 
@@ -477,7 +478,8 @@ app.post('/api/shop/checkout', async (req, res) => {
       invoice_no: invoiceNo,
       total_amount: totalAmount,
       payment_method: payMethod,
-      payment_status: 'ChoThanhToan',
+      payment_status: initialStatus,
+      sales_channel: 'Online',
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -487,6 +489,91 @@ app.post('/api/shop/checkout', async (req, res) => {
     client.release();
   }
 });
+
+// Khách báo đã chuyển khoản cho đơn Online (chỉ gắn ghi chú nhắc Kế toán đối chiếu, không tự cộng tiền/doanh thu)
+app.post('/api/shop/orders/:id/notify-transfer', async (req, res) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: 'Mã đơn hàng không hợp lệ.' });
+    }
+    const check = await pool.query(
+      `SELECT invoice_id, notes FROM invoices
+       WHERE invoice_id = $1 AND sales_channel = 'Online' AND payment_status = 'ChoThanhToan'`,
+      [orderId]
+    );
+    if (check.rows.length > 0) {
+      const currentNotes = check.rows[0].notes || '';
+      if (!currentNotes.includes('[Khách báo đã CK]')) {
+        const nextNotes = currentNotes ? `${currentNotes} | [Khách báo đã CK]` : '[Khách báo đã CK]';
+        await pool.query('UPDATE invoices SET notes = $1 WHERE invoice_id = $2', [nextNotes, orderId]);
+      }
+    }
+    res.json({ message: 'Đã gửi thông báo chuyển khoản tới bộ phận Kế toán!' });
+  } catch (err) {
+    res.status(500).json({ error: 'Không thể ghi nhận thông báo chuyển khoản.' });
+  }
+});
+
+// Tự động cập nhật cấu trúc bảng hóa đơn cho DB cũ (thêm kênh bán & trạng thái giao hàng Online)
+async function ensureSchemaMigrations() {
+  try {
+    await pool.query(`
+      ALTER TABLE customers
+      ALTER COLUMN credit_limit SET DEFAULT 0
+    `);
+    await pool.query(`
+      ALTER TABLE invoices
+      ADD COLUMN IF NOT EXISTS sales_channel VARCHAR(20) NOT NULL DEFAULT 'TaiQuay'
+    `);
+    await pool.query(`
+      DO $$
+      DECLARE
+        c_name text;
+      BEGIN
+        FOR c_name IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'invoices'::regclass AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%payment_status%'
+        LOOP
+          EXECUTE format('ALTER TABLE invoices DROP CONSTRAINT IF EXISTS %I', c_name);
+        END LOOP;
+        ALTER TABLE invoices
+        ADD CONSTRAINT invoices_payment_status_check
+        CHECK (payment_status IN ('DaThanhToan', 'ThanhToanMotPhan', 'GhiNo', 'ChoThanhToan', 'ChoGiaoHang', 'DangGiao', 'ChoTraHang', 'DaHuy', 'DaDoiTra'));
+      END $$;
+    `);
+    await pool.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'invoices'::regclass AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%sales_channel%'
+        ) THEN
+          ALTER TABLE invoices
+          ADD CONSTRAINT invoices_sales_channel_check
+          CHECK (sales_channel IN ('TaiQuay', 'Online'));
+        END IF;
+      END $$;
+    `);
+    await pool.query(`
+      UPDATE invoices
+      SET sales_channel = 'Online'
+      WHERE sales_channel = 'TaiQuay' AND COALESCE(notes, '') LIKE '[Đặt Online%'
+    `);
+    await pool.query(`
+      UPDATE invoices
+      SET payment_status = 'ChoGiaoHang'
+      WHERE sales_channel = 'Online'
+        AND payment_status = 'ChoThanhToan'
+        AND paid_amount = 0
+        AND COALESCE(notes, '') LIKE '[Đặt Online - COD]%'
+    `);
+  } catch (err) {
+    console.error('Schema migration warning:', err.message);
+  }
+}
 
 // Trang chủ mặc định trỏ tới Trang bán hàng cho khách (shop.html)
 app.get('/', (req, res) => {
@@ -498,6 +585,8 @@ app.get('/admin', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 FAST Computer Server đang chạy tại http://localhost:${PORT}`);
+ensureSchemaMigrations().finally(() => {
+  app.listen(PORT, () => {
+    console.log(`🚀 FAST Computer Server đang chạy tại http://localhost:${PORT}`);
+  });
 });

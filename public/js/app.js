@@ -14,12 +14,35 @@ const ROLE_LABELS = {
 const STATUS_BADGES = {
   DaThanhToan: '<span class="badge badge-success">Đã thanh toán</span>',
   ThanhToanMotPhan: '<span class="badge badge-warning">Thanh toán 1 phần</span>',
-  ChoThanhToan: '<span class="badge badge-warning" style="background:#dbeafe;color:#1d4ed8;">⏳ Chờ thanh toán</span>',
+  ChoThanhToan: '<span class="badge badge-warning" style="background:#dbeafe;color:#1d4ed8;">⏳ Chờ xác nhận CK</span>',
+  ChoGiaoHang: '<span class="badge badge-warning" style="background:#ede9fe;color:#6d28d9;">📦 Chờ giao hàng</span>',
+  DangGiao: '<span class="badge badge-warning" style="background:#ffedd5;color:#c2410c;">🚚 Đang giao (COD)</span>',
   ChoTraHang: '<span class="badge badge-warning" style="background:#ffedd5;color:#c2410c;">⏳ Chờ Kho nhận trả</span>',
   GhiNo: '<span class="badge badge-danger">Ghi nợ</span>',
   DaHuy: '<span class="badge badge-secondary" style="background:#e2e8f0;color:#475569;">Đã hủy</span>',
   DaDoiTra: '<span class="badge badge-warning" style="background:#fef3c7;color:#b45309;">Đã đổi/trả (RMA)</span>',
 };
+
+function isOnlinePendingInvoice(inv) {
+  return ['ChoThanhToan', 'ChoGiaoHang', 'DangGiao'].includes(inv.payment_status);
+}
+
+function getInvoiceStatusBadge(inv) {
+  if (inv.payment_status === 'ChoGiaoHang') {
+    if (Number(inv.paid_amount) > 0) {
+      return '<span class="badge badge-warning" style="background:#ede9fe;color:#6d28d9;">📦 Đã nhận CK • Chờ giao</span>';
+    }
+    return '<span class="badge badge-warning" style="background:#dbeafe;color:#1d4ed8;">📦 Chờ giao (COD)</span>';
+  }
+  return STATUS_BADGES[inv.payment_status] || inv.payment_status;
+}
+
+function getChannelBadge(inv) {
+  if (inv.sales_channel === 'Online') {
+    return '<span style="display:inline-block;margin-top:2px;font-size:11px;padding:1px 6px;border-radius:4px;background:#e0f2fe;color:#0369a1;font-weight:600;">🌐 Online</span>';
+  }
+  return '<span style="display:inline-block;margin-top:2px;font-size:11px;padding:1px 6px;border-radius:4px;background:#f1f5f9;color:#475569;font-weight:600;">🏪 Tại quầy</span>';
+}
 
 const PAYMENT_METHOD_LABELS = {
   TienMat: '💵 Tiền mặt',
@@ -196,11 +219,11 @@ async function loadDashboard(period = currentDashPeriod, from = '', to = '') {
           .map(
             (r) => `
           <tr>
-            <td><strong>${r.invoice_no}</strong></td>
+            <td><strong>${r.invoice_no}</strong><br/>${getChannelBadge(r)}</td>
             <td>${r.customer_name}</td>
             <td class="text-right">${formatVND(r.total_amount)}</td>
-            <td class="text-right">${formatVND(r.debt_amount)}</td>
-            <td>${STATUS_BADGES[r.payment_status] || r.payment_status}</td>
+            <td class="text-right">${isOnlinePendingInvoice(r) ? '<span style="color:#64748b;">0 ₫</span>' : formatVND(r.debt_amount)}</td>
+            <td>${getInvoiceStatusBadge(r)}</td>
           </tr>`
           )
           .join('')
@@ -552,6 +575,7 @@ function openProductModal(p = null) {
   const catOptions = cachedCategories
     .map((c) => `<option value="${c.category_id}" ${p && p.category_id === c.category_id ? 'selected' : ''}>${c.category_name}</option>`)
     .join('');
+  const lockCost = currentUser && currentUser.role === 'ThuKho';
 
   openModal(
     p ? 'Cập nhật Linh kiện' : 'Thêm Linh kiện mới',
@@ -604,7 +628,8 @@ function openProductModal(p = null) {
       <div class="form-grid-2">
         <div class="form-group">
           <label>Giá nhập (VNĐ) *</label>
-          <input type="number" min="0" id="fImportPrice" class="form-control" value="${p ? p.import_price : 0}" required />
+          <input type="number" min="0" id="fImportPrice" class="form-control" value="${p ? p.import_price : 0}" ${lockCost ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} required />
+          ${lockCost ? '<small style="color:#64748b; display:block; margin-top:4px;">Chỉ Kế toán / Quản lý hoặc Phiếu nhập hàng được thay đổi giá vốn.</small>' : ''}
         </div>
         <div class="form-group">
           <label>Giá bán niêm yết (VNĐ) *</label>
@@ -841,6 +866,7 @@ function applyCustomerFilters() {
 }
 
 function openCustomerModal(c = null) {
+  const lockCredit = currentUser && currentUser.role === 'BanHang';
   openModal(
     c ? 'Cập nhật Khách hàng' : 'Thêm Khách hàng mới',
     `
@@ -876,7 +902,8 @@ function openCustomerModal(c = null) {
         </div>
         <div class="form-group">
           <label>Hạn mức công nợ tối đa (VNĐ)</label>
-          <input type="number" min="0" id="fCustLimit" class="form-control" value="${c ? c.credit_limit : 10000000}" />
+          <input type="number" min="0" id="fCustLimit" class="form-control" value="${c ? c.credit_limit : 0}" ${lockCredit ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
+          ${lockCredit ? '<small style="color:#64748b; display:block; margin-top:4px;">Chỉ Quản lý / Kế toán được duyệt hạn mức công nợ.</small>' : ''}
         </div>
       </div>
       <div class="form-group">
@@ -933,14 +960,17 @@ async function viewCustomerHistory(id) {
               data.invoices.length
                 ? data.invoices
                     .map(
-                      (i) => `<tr>
+                      (i) => {
+                        const isRealDebt = ['GhiNo', 'ThanhToanMotPhan'].includes(i.payment_status) && Number(i.debt_amount) > 0;
+                        return `<tr>
                     <td><strong>${i.invoice_no}</strong></td>
                     <td>${formatDate(i.invoice_date)}</td>
                     <td class="text-right">${formatVND(i.total_amount)}</td>
                     <td class="text-right">${formatVND(i.paid_amount)}</td>
-                    <td class="text-right" style="color:${Number(i.debt_amount) > 0 ? '#dc2626' : '#0f172a'};">${formatVND(i.debt_amount)}</td>
-                    <td>${STATUS_BADGES[i.payment_status] || i.payment_status}</td>
-                  </tr>`
+                    <td class="text-right" style="color:${isRealDebt ? '#dc2626' : '#0f172a'};">${isOnlinePendingInvoice(i) ? '0 ₫' : formatVND(i.debt_amount)}</td>
+                    <td>${getInvoiceStatusBadge(i)}</td>
+                  </tr>`;
+                      }
                     )
                     .join('')
                 : '<tr><td colspan="6">Chưa có hóa đơn nào.</td></tr>'
@@ -2081,19 +2111,24 @@ async function submitPurchase(e) {
 // ============================================================================
 // 7. MODULE BÁN HÀNG (LẬP HÓA ĐƠN + CHẶN VƯỢT TỒN + CÔNG NỢ)
 // ============================================================================
-async function renderSalesTab(q = '', from = '', to = '', status = '') {
+async function renderSalesTab(q = '', from = '', to = '', status = '', channel = '') {
   document.getElementById('tab-dynamic').innerHTML = `
     <div class="panel">
       <div class="toolbar" style="flex-wrap:wrap; gap:10px;">
         <div class="search-box" style="flex-wrap:wrap; gap:8px;">
-          <input type="text" id="invSearch" class="form-control" style="min-width:220px;" placeholder="Tìm số HĐ, khách hàng, SĐT, nhân viên..." value="${q}" onkeydown="if(event.key==='Enter') applySalesFilter()" />
-          <input type="date" id="invFrom" class="form-control" style="width:145px;" title="Từ ngày" value="${from}" />
-          <input type="date" id="invTo" class="form-control" style="width:145px;" title="Đến ngày" value="${to}" />
-          <select id="invStatus" class="form-control" style="width:170px;" onchange="applySalesFilter()">
+          <input type="text" id="invSearch" class="form-control" style="min-width:200px;" placeholder="Tìm số HĐ, khách hàng, SĐT, nhân viên..." value="${q}" onkeydown="if(event.key==='Enter') applySalesFilter()" />
+          <select id="invChannel" class="form-control" style="width:155px;" onchange="applySalesFilter()">
+            <option value="" ${channel === '' ? 'selected' : ''}>Tất cả kênh bán</option>
+            <option value="TaiQuay" ${channel === 'TaiQuay' ? 'selected' : ''}>🏪 Bán tại quầy</option>
+            <option value="Online" ${channel === 'Online' ? 'selected' : ''}>🌐 Đặt hàng Online</option>
+          </select>
+          <input type="date" id="invFrom" class="form-control" style="width:140px;" title="Từ ngày" value="${from}" />
+          <input type="date" id="invTo" class="form-control" style="width:140px;" title="Đến ngày" value="${to}" />
+          <select id="invStatus" class="form-control" style="width:185px;" onchange="applySalesFilter()">
             <option value="" ${status === '' ? 'selected' : ''}>Tất cả trạng thái</option>
+            <option value="pending" ${status === 'pending' ? 'selected' : ''}>Đơn Online đang xử lý</option>
             <option value="debt" ${status === 'debt' ? 'selected' : ''}>Còn nợ (TK 131)</option>
-            <option value="pending" ${status === 'pending' ? 'selected' : ''}>Chờ TT (Online)</option>
-            <option value="paid" ${status === 'paid' ? 'selected' : ''}>Đã thanh toán</option>
+            <option value="paid" ${status === 'paid' ? 'selected' : ''}>Đã thanh toán (Hoàn tất)</option>
             <option value="pending_return" ${status === 'pending_return' ? 'selected' : ''}>Chờ đổi trả</option>
             <option value="cancelled" ${status === 'cancelled' ? 'selected' : ''}>Đã hủy & Đổi trả</option>
           </select>
@@ -2103,23 +2138,23 @@ async function renderSalesTab(q = '', from = '', to = '', status = '') {
       </div>
 
       <div id="salesSummaryCards" class="kpi-grid" style="grid-template-columns:repeat(3,1fr); margin-bottom:16px;">
-        <div class="kpi-card"><div class="kpi-label">Tổng doanh thu (gồm VAT)</div><div class="kpi-val" id="sumRev">0 ₫</div></div>
-        <div class="kpi-card"><div class="kpi-label">Tổng thực thu</div><div class="kpi-val" style="color:#16a34a;" id="sumPaid">0 ₫</div></div>
-        <div class="kpi-card"><div class="kpi-label">Tổng còn phải thu (nợ)</div><div class="kpi-val" style="color:#dc2626;" id="sumDebt">0 ₫</div></div>
+        <div class="kpi-card"><div class="kpi-label">Doanh thu đã ghi nhận (gồm VAT)</div><div class="kpi-val" id="sumRev">0 ₫</div></div>
+        <div class="kpi-card"><div class="kpi-label">Tổng thực thu (vào Quỹ)</div><div class="kpi-val" style="color:#16a34a;" id="sumPaid">0 ₫</div></div>
+        <div class="kpi-card"><div class="kpi-label">Công nợ phải thu (TK 131)</div><div class="kpi-val" style="color:#dc2626;" id="sumDebt">0 ₫</div></div>
       </div>
 
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Số HĐ</th>
+              <th>Số HĐ / Kênh</th>
               <th>Ngày lập</th>
               <th>Khách hàng</th>
               <th>Người lập</th>
               <th>Hình thức TT</th>
               <th class="text-right">Tổng tiền (gồm VAT)</th>
               <th class="text-right">Đã thu</th>
-              <th class="text-right">Còn nợ</th>
+              <th class="text-right">Còn nợ (TK 131)</th>
               <th>Trạng thái</th>
               <th class="text-right">Chi tiết</th>
             </tr>
@@ -2134,13 +2169,17 @@ async function renderSalesTab(q = '', from = '', to = '', status = '') {
   if (from) params.set('from', from);
   if (to) params.set('to', to);
   if (status) params.set('status', status);
+  if (channel) params.set('channel', channel);
 
   const rows = await apiFetch(`/api/invoices?${params.toString()}`);
 
   const activeRows = rows.filter((i) => !['DaHuy', 'DaDoiTra', 'ChoTraHang'].includes(i.payment_status));
-  const totalRev = activeRows.reduce((s, i) => s + Number(i.total_amount || 0), 0);
+  const recognizedRevRows = activeRows.filter((i) => !isOnlinePendingInvoice(i));
+  const totalRev = recognizedRevRows.reduce((s, i) => s + Number(i.total_amount || 0), 0);
   const totalPaid = activeRows.reduce((s, i) => s + Number(i.paid_amount || 0), 0);
-  const totalDebt = activeRows.reduce((s, i) => s + Number(i.debt_amount || 0), 0);
+  const totalDebt = rows
+    .filter((i) => ['GhiNo', 'ThanhToanMotPhan'].includes(i.payment_status))
+    .reduce((s, i) => s + Number(i.debt_amount || 0), 0);
   document.getElementById('sumRev').textContent = formatVND(totalRev);
   document.getElementById('sumPaid').textContent = formatVND(totalPaid);
   document.getElementById('sumDebt').textContent = formatVND(totalDebt);
@@ -2149,22 +2188,59 @@ async function renderSalesTab(q = '', from = '', to = '', status = '') {
     ? rows
         .map((i) => {
           const isVoid = ['DaHuy', 'DaDoiTra', 'ChoTraHang'].includes(i.payment_status);
+          const isOnlinePending = isOnlinePendingInvoice(i);
+          const isRealDebt = ['GhiNo', 'ThanhToanMotPhan'].includes(i.payment_status) && Number(i.debt_amount) > 0;
           const strike = isVoid ? 'text-decoration:line-through; color:#94a3b8;' : '';
           const canConfirmWh = ['Admin', 'ThuKho'].includes(currentUser.role);
           const canRefundAcc = ['Admin', 'KeToan'].includes(currentUser.role);
+          const canShip = ['Admin', 'BanHang', 'ThuKho'].includes(currentUser.role);
+
+          const methodLabel =
+            i.sales_channel === 'Online' && i.payment_method === 'TienMat'
+              ? '🚚 COD (Thu hộ)'
+              : PAYMENT_METHOD_LABELS[i.payment_method] || i.payment_method || '💵 Tiền mặt';
+
+          let debtCell = '0 ₫';
+          if (isRealDebt) {
+            debtCell = `<strong style="color:#dc2626">${formatVND(i.debt_amount)}</strong>`;
+          } else if (isOnlinePending && Number(i.debt_amount) > 0) {
+            const subNote = i.payment_status === 'ChoThanhToan' ? 'Chờ CK' : 'Ship thu hộ';
+            debtCell = `<span style="color:#64748b;">0 ₫</span><br/><small style="color:#64748b;font-size:11px;">(${subNote}: ${formatVND(i.debt_amount)})</small>`;
+          }
+
+          let actionBtns = '';
+          if (!isVoid) {
+            if (i.payment_status === 'ChoThanhToan') {
+              actionBtns += `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'ChuyenKhoan', true, 'ck')">💳 Nhận CK</button> `;
+            } else if (i.payment_status === 'ChoGiaoHang' && i.sales_channel === 'Online') {
+              if (Number(i.paid_amount) > 0 && Number(i.debt_amount) === 0) {
+                actionBtns += `<button class="btn btn-primary btn-sm" onclick="deliverOnlineInvoice(${i.invoice_id}, '${i.invoice_no}')">✅ Đã giao hàng</button> `;
+              } else {
+                if (canShip) {
+                  actionBtns += `<button class="btn btn-outline btn-sm" onclick="shipOnlineInvoice(${i.invoice_id}, '${i.invoice_no}')">🚚 Giao ĐVVC</button> `;
+                }
+                actionBtns += `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'TienMat', true, 'cod')">✅ Giao & Thu COD</button> `;
+              }
+            } else if (i.payment_status === 'DangGiao' && i.sales_channel === 'Online') {
+              actionBtns += `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'TienMat', true, 'cod')">✅ Giao & Thu COD</button> `;
+            } else if (Number(i.debt_amount) > 0) {
+              actionBtns += `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, '${i.payment_method || 'ChuyenKhoan'}', false)">💰 Thu nợ</button> `;
+            }
+          }
+
           return `
       <tr>
-        <td><strong>${i.invoice_no}</strong></td>
+        <td><strong>${i.invoice_no}</strong><br/>${getChannelBadge(i)}</td>
         <td>${formatDate(i.invoice_date)}</td>
         <td>${i.customer_name}</td>
         <td>${i.staff_name || '---'}</td>
-        <td>${PAYMENT_METHOD_LABELS[i.payment_method] || i.payment_method || '💵 Tiền mặt'}</td>
+        <td>${methodLabel}</td>
         <td class="text-right" style="${strike}"><strong>${formatVND(i.total_amount)}</strong></td>
         <td class="text-right" style="${strike}">${formatVND(i.paid_amount)}</td>
-        <td class="text-right">${Number(i.debt_amount) > 0 && !isVoid ? `<strong style="color:#dc2626">${formatVND(i.debt_amount)}</strong>` : '0 ₫'}</td>
-        <td>${STATUS_BADGES[i.payment_status] || i.payment_status}</td>
+        <td class="text-right">${debtCell}</td>
+        <td>${getInvoiceStatusBadge(i)}</td>
         <td class="text-right" style="white-space:nowrap;">
-          ${Number(i.debt_amount) > 0 && !isVoid ? `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, '${i.payment_method || 'ChuyenKhoan'}')">💰 Thu tiền</button> ` : ''}
+          ${actionBtns}
           ${i.payment_status === 'ChoTraHang' && canConfirmWh ? `<button class="btn btn-warning btn-sm" onclick="openConfirmReturnModal(${i.invoice_id})">📦 Kho nhận trả</button> ` : ''}
           ${i.payment_status === 'DaDoiTra' && Number(i.paid_amount) > 0 && !i.has_refund && canRefundAcc ? `<button class="btn btn-danger btn-sm" onclick="openRefundInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.paid_amount)})">💸 Hoàn tiền</button> ` : ''}
           <button class="btn btn-outline btn-sm" onclick="viewInvoiceDetail(${i.invoice_id})">Xem</button>
@@ -2181,7 +2257,8 @@ function applySalesFilter() {
     document.getElementById('invSearch').value,
     document.getElementById('invFrom').value,
     document.getElementById('invTo').value,
-    document.getElementById('invStatus').value
+    document.getElementById('invStatus').value,
+    document.getElementById('invChannel') ? document.getElementById('invChannel').value : ''
   );
 }
 
@@ -2189,14 +2266,40 @@ async function viewInvoiceDetail(id) {
   try {
     const i = await apiFetch(`/api/invoices/${id}`);
     const isVoid = ['DaHuy', 'DaDoiTra', 'ChoTraHang'].includes(i.payment_status);
+    const isOnlinePending = isOnlinePendingInvoice(i);
+    const canShip = ['Admin', 'BanHang', 'ThuKho'].includes(currentUser.role);
+    const methodLabel =
+      i.sales_channel === 'Online' && i.payment_method === 'TienMat'
+        ? '🚚 COD (Thu hộ)'
+        : PAYMENT_METHOD_LABELS[i.payment_method] || '💵 Tiền mặt';
+
+    let detailCollectBtn = '';
+    if (!isVoid) {
+      if (i.payment_status === 'ChoThanhToan') {
+        detailCollectBtn = `<button type="button" class="btn btn-success" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'ChuyenKhoan', true, 'ck')">💳 Xác nhận đã nhận CK</button>`;
+      } else if (i.payment_status === 'ChoGiaoHang' && i.sales_channel === 'Online') {
+        if (Number(i.paid_amount) > 0 && Number(i.debt_amount) === 0) {
+          detailCollectBtn = `<button type="button" class="btn btn-primary" onclick="deliverOnlineInvoice(${i.invoice_id}, '${i.invoice_no}', true)">✅ Xác nhận đã giao hàng</button>`;
+        } else {
+          detailCollectBtn =
+            (canShip ? `<button type="button" class="btn btn-outline" onclick="shipOnlineInvoice(${i.invoice_id}, '${i.invoice_no}', true)">🚚 Bàn giao ĐVVC</button> ` : '') +
+            `<button type="button" class="btn btn-success" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'TienMat', true, 'cod')">✅ Giao xong & Thu COD</button>`;
+        }
+      } else if (i.payment_status === 'DangGiao' && i.sales_channel === 'Online') {
+        detailCollectBtn = `<button type="button" class="btn btn-success" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'TienMat', true, 'cod')">✅ Giao xong & Thu COD</button>`;
+      } else if (Number(i.debt_amount) > 0) {
+        detailCollectBtn = `<button type="button" class="btn btn-success" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, '${i.payment_method || 'ChuyenKhoan'}', false)">💰 Xác nhận thu nợ</button>`;
+      }
+    }
+
     openModal(
       `Chi tiết Hóa đơn ${i.invoice_no}`,
       `
       <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <div>
-          <p><strong>Khách hàng:</strong> ${i.customer_name} (${i.customer_phone})</p>
+          <p><strong>Kênh bán:</strong> ${getChannelBadge(i)} | <strong>Khách hàng:</strong> ${i.customer_name} (${i.customer_phone})</p>
           <p><strong>Ngày lập:</strong> ${formatDate(i.invoice_date)} | <strong>Người lập:</strong> ${i.staff_name}</p>
-          <p><strong>Thanh toán:</strong> ${PAYMENT_METHOD_LABELS[i.payment_method] || '💵 Tiền mặt'} | ${STATUS_BADGES[i.payment_status] || i.payment_status}</p>
+          <p><strong>Thanh toán:</strong> ${methodLabel} | ${getInvoiceStatusBadge(i)}</p>
         </div>
       </div>
       ${i.notes ? `<p style="margin-top:6px; color:#475569;"><strong>Ghi chú:</strong> ${i.notes}</p>` : ''}
@@ -2226,7 +2329,7 @@ async function viewInvoiceDetail(id) {
         <div class="summary-row"><span>Thuế VAT:</span><span>${formatVND(i.vat_amount)}</span></div>
         <div class="summary-row total"><span>Tổng thanh toán:</span><span>${formatVND(i.total_amount)}</span></div>
         <div class="summary-row"><span>Khách đã trả:</span><span>${formatVND(i.paid_amount)}</span></div>
-        <div class="summary-row"><span>Ghi nợ (TK 131):</span><span style="color:#dc2626; font-weight:700;">${formatVND(i.debt_amount)}</span></div>
+        <div class="summary-row"><span>${isOnlinePending ? 'Cần thu khi giao / CK:' : 'Ghi nợ (TK 131):'}</span><span style="color:${isOnlinePending ? '#0369a1' : '#dc2626'}; font-weight:700;">${formatVND(i.debt_amount)}</span></div>
       </div>
       ${
         Number(i.debt_amount) > 0 && !isVoid
@@ -2253,7 +2356,7 @@ async function viewInvoiceDetail(id) {
           }
         </div>
         <div style="display:flex; gap:8px;">
-          ${Number(i.debt_amount) > 0 && !isVoid ? `<button type="button" class="btn btn-success" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, '${i.payment_method || 'ChuyenKhoan'}')">💰 Xác nhận thu tiền</button>` : ''}
+          ${detailCollectBtn}
           <button type="button" class="btn btn-outline" onclick="printSalesInvoice(${i.invoice_id})">🖨️ In Hóa Đơn & Phiếu Bảo Hành</button>
           <button type="button" class="btn btn-primary" onclick="closeModal()">Đóng</button>
         </div>
@@ -2365,20 +2468,46 @@ async function submitAssignInvoiceSerials(e, invoiceId) {
   }
 }
 
-function openCollectInvoiceModal(invoiceId, invoiceNo, debtAmount, defaultMethod = 'ChuyenKhoan') {
+function openCollectInvoiceModal(invoiceId, invoiceNo, debtAmount, defaultMethod = 'ChuyenKhoan', isOnline = false, onlineMode = '') {
+  const modalTitle =
+    onlineMode === 'ck'
+      ? `Xác nhận nhận chuyển khoản - ${invoiceNo}`
+      : onlineMode === 'cod'
+        ? `Xác nhận giao thành công & Thu COD - ${invoiceNo}`
+        : `Xác nhận thu tiền - ${invoiceNo}`;
+  const defaultNote =
+    onlineMode === 'ck'
+      ? `Nhận tiền chuyển khoản ứng trước đơn Online ${invoiceNo}`
+      : onlineMode === 'cod'
+        ? `Thu tiền đối soát COD đơn Online ${invoiceNo}`
+        : `Xác nhận thu tiền hóa đơn ${invoiceNo}`;
+  const onlineHint =
+    onlineMode === 'ck'
+      ? 'Xác nhận tiền đã vào tài khoản (tiền khách trả trước). Doanh thu sẽ được ghi nhận sau khi giao hàng thành công.'
+      : onlineMode === 'cod'
+        ? 'Xác nhận giao hàng thành công và thu đủ 100% tiền COD (lập Phiếu thu & ghi nhận Doanh thu).'
+        : 'Đơn đặt hàng Online bắt buộc thanh toán đủ 100%, không cho ghi nợ.';
+  const submitLabel =
+    onlineMode === 'ck'
+      ? '💳 Xác nhận đã nhận CK'
+      : onlineMode === 'cod'
+        ? '✅ Giao xong & Lập Phiếu thu'
+        : '💰 Xác nhận & Lập Phiếu thu';
+
   openModal(
-    `Xác nhận thu tiền - ${invoiceNo}`,
+    modalTitle,
     `
     <form onsubmit="submitCollectInvoice(event, ${invoiceId})">
       <div style="background:#f8fafc; padding:10px 14px; border-radius:8px; margin-bottom:14px; border:1px solid #e2e8f0;">
         <div style="display:flex; justify-content:space-between; font-size:14px;">
-          <span>Số tiền còn nợ (TK 131):</span>
+          <span>${isOnline ? 'Số tiền cần thu (Đơn Online — Thu đủ 100%):' : 'Số tiền còn nợ (TK 131):'}</span>
           <strong style="color:#dc2626;">${formatVND(debtAmount)}</strong>
         </div>
       </div>
       <div class="form-group">
         <label>Số tiền thực thu (VNĐ) *</label>
-        <input type="number" id="colInvAmount" class="form-control" min="1000" max="${debtAmount}" value="${debtAmount}" required />
+        <input type="number" id="colInvAmount" class="form-control" min="${isOnline ? debtAmount : 1000}" max="${debtAmount}" value="${debtAmount}" ${isOnline ? 'readonly style="background:#f1f5f9; cursor:not-allowed;"' : ''} required />
+        ${isOnline ? `<small style="color:#64748b; display:block; margin-top:4px;">${onlineHint}</small>` : ''}
       </div>
       <div class="form-group">
         <label>Hình thức thu tiền *</label>
@@ -2390,15 +2519,41 @@ function openCollectInvoiceModal(invoiceId, invoiceNo, debtAmount, defaultMethod
       </div>
       <div class="form-group">
         <label>Ghi chú phiếu thu</label>
-        <input type="text" id="colInvNotes" class="form-control" value="Xác nhận thu tiền hóa đơn ${invoiceNo}" />
+        <input type="text" id="colInvNotes" class="form-control" value="${defaultNote}" />
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-success">💰 Xác nhận & Lập Phiếu thu</button>
+        <button type="submit" class="btn btn-success">${submitLabel}</button>
       </div>
     </form>
     `
   );
+}
+
+async function shipOnlineInvoice(invoiceId, invoiceNo, reopenDetail = false) {
+  if (!confirm(`Xác nhận bàn giao đơn ${invoiceNo} cho đơn vị vận chuyển (Đang giao COD)?`)) return;
+  try {
+    const res = await apiFetch(`/api/invoices/${invoiceId}/ship`, { method: 'POST' });
+    showToast(res.message);
+    if (reopenDetail) viewInvoiceDetail(invoiceId);
+    if (document.getElementById('invBody')) applySalesFilter();
+    if (typeof loadDashboard === 'function') loadDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deliverOnlineInvoice(invoiceId, invoiceNo, reopenDetail = false) {
+  if (!confirm(`Xác nhận đơn ${invoiceNo} đã giao hàng thành công cho khách và ghi nhận Doanh thu?`)) return;
+  try {
+    const res = await apiFetch(`/api/invoices/${invoiceId}/deliver`, { method: 'POST' });
+    showToast(res.message);
+    if (reopenDetail) closeModal();
+    if (document.getElementById('invBody')) applySalesFilter();
+    if (typeof loadDashboard === 'function') loadDashboard();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function submitCollectInvoice(e, invoiceId) {
@@ -2686,6 +2841,7 @@ async function openCreateInvoiceModal() {
             ${customers.map((c) => `<option value="${c.customer_id}">${c.customer_name} (${c.phone})</option>`).join('')}
             <option value="__NEW__">➕ Thêm khách hàng mới...</option>
           </select>
+          <div id="invCustCreditInfo" style="margin-top:4px; font-size:11.5px; color:#64748b;"></div>
         </div>
         <div class="form-group">
           <label>Thuế VAT (%)</label>
@@ -2726,7 +2882,8 @@ async function openCreateInvoiceModal() {
           </div>
           <div class="form-group" style="margin-bottom:6px;">
             <label>Hạn mức công nợ tối đa (VNĐ)</label>
-            <input type="number" min="0" id="invNewCustLimit" class="form-control" value="10000000" />
+            <input type="number" min="0" id="invNewCustLimit" class="form-control" value="0" oninput="checkInvoiceWalkinRule()" ${currentUser && currentUser.role === 'BanHang' ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
+            ${currentUser && currentUser.role === 'BanHang' ? '<small style="color:#64748b; font-size:11px;">Chỉ Quản lý / Kế toán được cấp hạn mức công nợ.</small>' : ''}
           </div>
         </div>
         <div class="form-group" style="margin-bottom:0;">
@@ -2791,6 +2948,7 @@ async function openCreateInvoiceModal() {
     true
   );
   addInvoiceRow();
+  onInvoiceCustChange();
 }
 
 function getSerialChipsHtml(productId) {
@@ -2918,10 +3076,58 @@ function checkInvoiceWalkinRule() {
   const methodEl = document.getElementById('invMethod');
   const paidEl = document.getElementById('invPaid');
   const warnEl = document.getElementById('invWalkinWarn');
+  const infoEl = document.getElementById('invCustCreditInfo');
   if (!custEl || !methodEl || !paidEl || !warnEl) return;
-  const isWalkin = custEl.value !== '__NEW__' && Number(custEl.value) === 1;
-  const hasDebt = methodEl.value === 'CongNo' || Math.max(0, currentInvoiceTotal - Number(paidEl.value || 0)) > 0;
-  warnEl.style.display = isWalkin && hasDebt ? 'block' : 'none';
+
+  const isNew = custEl.value === '__NEW__';
+  let limit = 0;
+  let currentDebt = 0;
+  let isWalkin = false;
+
+  if (isNew) {
+    limit = Number(document.getElementById('invNewCustLimit')?.value || 0);
+  } else {
+    const cid = Number(custEl.value);
+    isWalkin = cid === 1;
+    const cust = cachedCustomers.find((c) => Number(c.customer_id) === cid);
+    limit = cust ? Number(cust.credit_limit || 0) : 0;
+    currentDebt = cust ? Number(cust.debt_amount || 0) : 0;
+  }
+
+  const canDebt = !isWalkin && limit > 0;
+  const congNoOpt = methodEl.querySelector('option[value="CongNo"]');
+  if (congNoOpt) {
+    congNoOpt.disabled = !canDebt;
+    if (!canDebt && methodEl.value === 'CongNo') {
+      methodEl.value = 'TienMat';
+    }
+  }
+
+  if (infoEl) {
+    if (!canDebt) {
+      infoEl.innerHTML = '🔒 Hạn mức công nợ: <strong>0 ₫</strong> (Chưa được Quản lý / Kế toán cấp quyền ghi nợ)';
+      infoEl.style.color = '#64748b';
+    } else {
+      const remain = Math.max(0, limit - currentDebt);
+      infoEl.innerHTML = `✅ Hạn mức nợ: <strong>${formatVND(limit)}</strong> | Đang nợ: <strong>${formatVND(currentDebt)}</strong> | Còn được nợ: <strong style="color:#16a34a;">${formatVND(remain)}</strong>`;
+      infoEl.style.color = '#0f172a';
+    }
+  }
+
+  const debtPreview = Math.max(0, currentInvoiceTotal - Number(paidEl.value || 0));
+  const hasDebt = methodEl.value === 'CongNo' || debtPreview > 0;
+
+  if (!canDebt && hasDebt) {
+    warnEl.textContent = isWalkin
+      ? '⚠️ Khách lẻ tại quầy (#1) bắt buộc thanh toán đủ 100%, không được ghi nợ!'
+      : '⚠️ Khách hàng này chưa được Quản lý / Kế toán cấp hạn mức công nợ (bắt buộc thanh toán đủ 100%)!';
+    warnEl.style.display = 'block';
+  } else if (canDebt && currentDebt + debtPreview > limit) {
+    warnEl.textContent = `⚠️ Vượt hạn mức công nợ được duyệt (${formatVND(limit)})! Tổng nợ sau đơn này sẽ là ${formatVND(currentDebt + debtPreview)}.`;
+    warnEl.style.display = 'block';
+  } else {
+    warnEl.style.display = 'none';
+  }
 }
 
 async function submitInvoice(e) {
@@ -2955,7 +3161,7 @@ async function submitInvoice(e) {
       const custEmail = (document.getElementById('invNewCustEmail')?.value || '').trim();
       const custTax = (document.getElementById('invNewCustTax')?.value || '').trim();
       const rawLimit = document.getElementById('invNewCustLimit')?.value;
-      const custLimit = rawLimit !== undefined && rawLimit !== '' ? Number(rawLimit) : 10000000;
+      const custLimit = rawLimit !== undefined && rawLimit !== '' ? Number(rawLimit) : 0;
       const custAddress = (document.getElementById('invNewCustAddress')?.value || '').trim();
       const createdCust = await apiFetch('/api/customers', {
         method: 'POST',
@@ -3008,6 +3214,16 @@ const WAREHOUSE_AISLES = [
   { name: 'Dãy B · VGA, Nguồn & Case', slots: makeAisleSlots('B') },
   { name: 'Dãy C · RAM & Ổ cứng', slots: makeAisleSlots('C') },
   { name: 'Dãy D · Mainboard, Màn hình & Gear', slots: makeAisleSlots('D') },
+  {
+    name: '🏪 Khu Trưng bày Showroom (Hàng nguyên hộp)',
+    isShowroom: true,
+    slots: [
+      'Trưng bày - Ô 01 (Tủ kính CPU/VGA)',
+      'Trưng bày - Ô 02 (Kệ Màn hình)',
+      'Trưng bày - Ô 03 (Kệ Gaming Gear)',
+      'Trưng bày - Ô 04 (Quầy Phụ kiện)',
+    ],
+  },
 ];
 
 let cachedShelfProducts = [];
@@ -3237,6 +3453,40 @@ function renderWarehouseRackCard(aisle, slotMap, qLower) {
     </div>`;
 }
 
+function renderShowroomDisplayCard(aisle, slotMap, qLower) {
+  const binsHtml = aisle.slots
+    .map((slotName) => {
+      const prods = slotMap.get(slotName) || [];
+      const isMatch =
+        qLower &&
+        prods.some(
+          (p) =>
+            (p.sku || '').toLowerCase().includes(qLower) ||
+            (p.product_name || '').toLowerCase().includes(qLower)
+        );
+      const hlClass = isMatch ? 'slot-highlight' : '';
+      const shortLabel = slotName.replace('Trưng bày - ', '');
+
+      if (prods.length === 0) {
+        return `<div class="wh-bin-cell slot-empty ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${slotName} (Ô trống — bấm để xếp hàng)">${shortLabel}</div>`;
+      }
+      const hasOut = prods.some((p) => p.stock_qty === 0);
+      const hasLow = prods.some((p) => p.stock_qty <= p.min_stock);
+      const cls = hasOut ? 'slot-out' : hasLow ? 'slot-low' : 'slot-ok';
+      const tip = `${slotName}: ` + prods.map((p) => `${p.sku} (${p.stock_qty})`).join(', ');
+      return `<div class="wh-bin-cell ${cls} ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${tip}">${shortLabel}<br/><small style="font-weight:500;opacity:0.85;">(${prods.length} mã)</small></div>`;
+    })
+    .join('');
+
+  return `
+    <div class="wh-rack" style="background:#f0f9ff; border:1.5px dashed #38bdf8; margin-top:4px;">
+      <div class="aisle-title" style="margin-bottom:8px; color:#0369a1;">${aisle.name}</div>
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px;">
+        ${binsHtml}
+      </div>
+    </div>`;
+}
+
 function renderWarehouseFloorplan(highlightQuery = '') {
   const container = document.getElementById('whFloorplanBody');
   if (!container) return;
@@ -3251,7 +3501,7 @@ function renderWarehouseFloorplan(highlightQuery = '') {
   }
 
   const qLower = (highlightQuery || '').trim().toLowerCase();
-  const [aisleA, aisleB, aisleC, aisleD] = WAREHOUSE_AISLES;
+  const [aisleA, aisleB, aisleC, aisleD, showroomAisle] = WAREHOUSE_AISLES;
 
   container.innerHTML = `
     <div class="wh-floorplan">
@@ -3273,6 +3523,8 @@ function renderWarehouseFloorplan(highlightQuery = '') {
         <div class="wh-aisle-lane">Lối đi 2</div>
         ${renderWarehouseRackCard(aisleD, slotMap, qLower)}
       </div>
+
+      ${showroomAisle ? renderShowroomDisplayCard(showroomAisle, slotMap, qLower) : ''}
 
       <div class="wh-zone-bar">
         <div class="wh-gate gate-desk">📦 Bàn Đóng gói & Soạn đơn</div>
@@ -3947,6 +4199,7 @@ async function updateWarrantyStatus(serialId, status) {
 // 12. MODULE BÁO CÁO THỐNG KÊ (BIỂU ĐỒ TRỰC QUAN + BÁO CÁO KẾ TOÁN)
 // ============================================================================
 let reportCharts = [];
+let lastReportContext = null;
 
 function buildRingSvg(pct, color = '#2563eb') {
   const safePct = Math.max(0, Math.min(100, Math.round(pct || 0)));
@@ -3978,7 +4231,7 @@ async function renderReportsTab(from = '', to = '') {
           <input type="date" id="repTo" class="form-control" style="width:145px;" value="${to}" />
           <button class="btn btn-primary" onclick="renderReportsTab(document.getElementById('repFrom').value, document.getElementById('repTo').value)">Xem báo cáo</button>
         </div>
-        <button class="btn btn-outline" onclick="window.print()">🖨️ In Báo Cáo</button>
+        <button class="btn btn-outline" onclick="printAccountingReport()">🖨️ In Báo Cáo</button>
       </div>
 
       <div id="repRingGrid" class="kpi-grid" style="grid-template-columns:repeat(4,1fr);">
@@ -4035,6 +4288,7 @@ async function renderReportsTab(from = '', to = '') {
   if (to) params.set('to', to);
 
   const data = await apiFetch(`/api/reports?${params.toString()}`);
+  lastReportContext = { from, to, data };
   const s = data.summary;
   const sub = Number(s.subtotal || 0);
   const rev = Number(s.revenue || 0);
@@ -4252,6 +4506,218 @@ async function renderReportsTab(from = '', to = '') {
         )
         .join('')
     : '<tr><td colspan="4">Không có công nợ tồn đọng.</td></tr>';
+}
+
+function formatDateInputVN(ymd) {
+  if (!ymd || !ymd.includes('-')) return '';
+  const [y, m, d] = ymd.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+async function printAccountingReport() {
+  try {
+    const from = document.getElementById('repFrom')?.value || '';
+    const to = document.getElementById('repTo')?.value || '';
+    let data;
+    if (lastReportContext && lastReportContext.from === from && lastReportContext.to === to) {
+      data = lastReportContext.data;
+    } else {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      data = await apiFetch(`/api/reports?${params.toString()}`);
+      lastReportContext = { from, to, data };
+    }
+
+    const now = new Date();
+    const todayVN = now.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const exportedAt = now.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+    let periodLabel = `Toàn kỳ (tính đến ngày ${todayVN})`;
+    if (from && to) periodLabel = `Từ ngày ${formatDateInputVN(from)} đến ngày ${formatDateInputVN(to)}`;
+    else if (from) periodLabel = `Từ ngày ${formatDateInputVN(from)} đến ngày ${todayVN}`;
+    else if (to) periodLabel = `Tính đến ngày ${formatDateInputVN(to)}`;
+
+    const s = data.summary || {};
+    const sub = Number(s.subtotal || 0);
+    const vat = Number(s.vat_total || 0);
+    const rev = Number(s.revenue || 0);
+    const cogs = Number(s.cogs || 0);
+    const profit = Number(s.gross_profit || 0);
+    const collected = Number(s.collected || 0);
+    const purTotal = Number(s.purchase_total || 0);
+    const purPaid = Number(s.purchase_paid || 0);
+    const invValue = Number(s.inventory_value || 0);
+    const receivable = Number(s.total_receivable || 0);
+    const payable = Number(s.total_payable || 0);
+    const marginPct = sub > 0 ? ((profit / sub) * 100).toFixed(1) : '0.0';
+
+    const catList = data.categoryRevenue || [];
+    const totalCatRev = catList.reduce((acc, c) => acc + Number(c.revenue || 0), 0);
+    const topList = data.topProducts || [];
+    const custDebts = data.debtCustomers || [];
+    const supDebts = data.debtSuppliers || [];
+
+    const win = window.open('', '_blank', 'width=960,height=820');
+    if (!win) {
+      return showToast('Trình duyệt đang chặn cửa sổ in, vui lòng cho phép popup!', 'error');
+    }
+
+    win.document.write(`<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Báo cáo thống kê - FAST Computer</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: "Times New Roman", Times, serif; color: #0f172a; font-size: 13px; line-height: 1.45; margin: 0; padding: 16px; }
+    .header-row { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
+    .company-name { font-size: 14px; font-weight: bold; text-transform: uppercase; }
+    .meta-right { text-align: right; font-size: 12px; color: #334155; }
+    .doc-title { text-align: center; margin: 10px 0 14px; }
+    .doc-title h1 { font-size: 17px; margin: 0 0 4px; text-transform: uppercase; }
+    .doc-title .period { font-style: italic; font-size: 13px; color: #334155; }
+    h2 { font-size: 13.5px; text-transform: uppercase; margin: 14px 0 6px; padding-bottom: 3px; border-bottom: 1px solid #cbd5e1; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 12.5px; }
+    th, td { border: 1px solid #94a3b8; padding: 5px 8px; vertical-align: top; }
+    th { background: #f1f5f9; font-weight: bold; text-align: left; }
+    .right { text-align: right; }
+    .center { text-align: center; }
+    .bold { font-weight: bold; }
+    .section-row td { background: #f8fafc; font-weight: bold; }
+    .note { font-size: 11.5px; font-style: italic; color: #475569; margin: 2px 0 10px; }
+    .sign-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; text-align: center; page-break-inside: avoid; }
+    .sign-title { font-weight: bold; text-transform: uppercase; font-size: 12.5px; }
+    .sign-sub { font-style: italic; font-size: 11.5px; color: #475569; margin-bottom: 52px; }
+    @media print { body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="header-row">
+    <div>
+      <div class="company-name">CỬA HÀNG LINH KIỆN MÁY TÍNH FAST COMPUTER</div>
+      <div>Địa chỉ: Showroom FAST Computer — Hà Nội | ĐT: 1900 6868</div>
+      <div>MST: 0109998888 — Hệ thống Quản lý Bán hàng & Kế toán SME</div>
+    </div>
+    <div class="meta-right">
+      <div><strong>Ngày xuất:</strong> ${exportedAt}</div>
+      <div><strong>Người lập:</strong> ${currentUser ? currentUser.full_name : 'Kế toán / Quản lý'}</div>
+    </div>
+  </div>
+
+  <div class="doc-title">
+    <h1>Báo Cáo Tổng Hợp Kết Quả Kinh Doanh, Tồn Kho & Công Nợ</h1>
+    <div class="period">Kỳ báo cáo: <strong>${periodLabel}</strong></div>
+  </div>
+
+  <h2>I. Tổng hợp Chỉ tiêu Tài chính</h2>
+  <table>
+    <thead>
+      <tr><th style="width:42px;" class="center">STT</th><th>Chỉ tiêu</th><th class="right" style="width:160px;">Giá trị</th><th style="width:200px;">Ghi chú</th></tr>
+    </thead>
+    <tbody>
+      <tr class="section-row"><td colspan="4">A. Phát sinh trong kỳ báo cáo (${periodLabel})</td></tr>
+      <tr><td class="center">1</td><td>Doanh thu bán hàng chưa thuế (Doanh thu thuần)</td><td class="right bold">${formatVND(sub)}</td><td>${Number(s.invoice_count || 0)} hóa đơn đã ghi nhận</td></tr>
+      <tr><td class="center">2</td><td>Thuế GTGT đầu ra (VAT)</td><td class="right">${formatVND(vat)}</td><td></td></tr>
+      <tr><td class="center">3</td><td class="bold">Tổng doanh thu thanh toán (gồm VAT)</td><td class="right bold">${formatVND(rev)}</td><td>Đã loại đơn hủy, đổi trả & Online chưa giao</td></tr>
+      <tr><td class="center">4</td><td>Giá vốn hàng bán (COGS)</td><td class="right">${formatVND(cogs)}</td><td>Tính theo giá nhập bình quân</td></tr>
+      <tr><td class="center">5</td><td class="bold">Lợi nhuận gộp bán hàng (1 − 4)</td><td class="right bold">${formatVND(profit)}</td><td>Tỷ suất lãi gộp: ${marginPct}%</td></tr>
+      <tr><td class="center">6</td><td>Tổng tiền thực thu bán hàng</td><td class="right">${formatVND(collected)}</td><td>Tiền khách đã thanh toán</td></tr>
+      <tr><td class="center">7</td><td>Tổng giá trị nhập hàng trong kỳ</td><td class="right">${formatVND(purTotal)}</td><td>${Number(s.receipt_count || 0)} phiếu nhập (Đã trả: ${formatVND(purPaid)})</td></tr>
+      <tr class="section-row"><td colspan="4">B. Số dư tại thời điểm xuất báo cáo (${todayVN})</td></tr>
+      <tr><td class="center">8</td><td>Giá trị tồn kho cuối kỳ</td><td class="right bold">${formatVND(invValue)}</td><td>${Number(s.total_units || 0)} sản phẩm (${Number(s.safe_sku || 0)}/${Number(s.total_sku || 0)} mã an toàn)</td></tr>
+      <tr><td class="center">9</td><td>Tổng công nợ Phải thu khách hàng (TK 131)</td><td class="right bold">${formatVND(receivable)}</td><td>${custDebts.length} khách hàng có dư nợ</td></tr>
+      <tr><td class="center">10</td><td>Tổng công nợ Phải trả nhà cung cấp (TK 331)</td><td class="right bold">${formatVND(payable)}</td><td>${supDebts.length} nhà cung cấp có dư nợ</td></tr>
+    </tbody>
+  </table>
+  <p class="note">* Ghi chú: Lợi nhuận gộp bán hàng chưa khấu trừ các khoản chi phí quản lý/vận hành ngoài hóa đơn (điện, mặt bằng, lương) trong Sổ quỹ.</p>
+
+  <h2>II. Cơ cấu Doanh thu theo Loại hàng (Chưa VAT)</h2>
+  <table>
+    <thead>
+      <tr><th style="width:42px;" class="center">STT</th><th>Loại linh kiện</th><th class="right" style="width:90px;">SL bán</th><th class="right" style="width:150px;">Doanh thu</th><th class="right" style="width:90px;">Tỷ trọng</th></tr>
+    </thead>
+    <tbody>
+      ${
+        catList.length
+          ? catList
+              .map((c, idx) => {
+                const pct = totalCatRev > 0 ? ((Number(c.revenue || 0) / totalCatRev) * 100).toFixed(1) : '0.0';
+                return `<tr><td class="center">${idx + 1}</td><td>${c.category_name}</td><td class="right">${c.qty}</td><td class="right">${formatVND(c.revenue)}</td><td class="right">${pct}%</td></tr>`;
+              })
+              .join('')
+          : '<tr><td colspan="5" class="center">Không phát sinh doanh thu trong kỳ.</td></tr>'
+      }
+    </tbody>
+  </table>
+
+  <h2>III. Top 10 Linh kiện bán chạy trong kỳ</h2>
+  <table>
+    <thead>
+      <tr><th style="width:42px;" class="center">STT</th><th style="width:120px;">Mã SKU</th><th>Tên linh kiện</th><th class="right" style="width:70px;">SL bán</th><th class="right" style="width:130px;">Doanh thu</th><th class="right" style="width:130px;">Lãi gộp</th></tr>
+    </thead>
+    <tbody>
+      ${
+        topList.length
+          ? topList
+              .map(
+                (p, idx) =>
+                  `<tr><td class="center">${idx + 1}</td><td>${p.sku}</td><td>${p.product_name}</td><td class="right">${p.qty_sold}</td><td class="right">${formatVND(p.revenue)}</td><td class="right bold">${formatVND(p.profit)}</td></tr>`
+              )
+              .join('')
+          : '<tr><td colspan="6" class="center">Chưa có dữ liệu bán hàng trong kỳ.</td></tr>'
+      }
+    </tbody>
+  </table>
+
+  <h2>IV. Chi tiết Công nợ tại thời điểm xuất báo cáo</h2>
+  <table>
+    <thead>
+      <tr><th style="width:42px;" class="center">STT</th><th>Đối tượng</th><th style="width:135px;">Tài khoản</th><th style="width:130px;">SĐT / MST</th><th class="right" style="width:150px;">Số dư công nợ</th></tr>
+    </thead>
+    <tbody>
+      ${
+        custDebts.length || supDebts.length
+          ? [
+              ...custDebts.map((c) => ({
+                name: c.customer_name,
+                tk: 'Phải thu (TK 131)',
+                contact: c.phone || '',
+                amt: c.debt_amount,
+              })),
+              ...supDebts.map((sup) => ({
+                name: sup.supplier_name,
+                tk: 'Phải trả (TK 331)',
+                contact: sup.tax_code || sup.phone || '',
+                amt: sup.payable_balance,
+              })),
+            ]
+              .map(
+                (d, idx) =>
+                  `<tr><td class="center">${idx + 1}</td><td>${d.name}</td><td>${d.tk}</td><td>${d.contact}</td><td class="right bold">${formatVND(d.amt)}</td></tr>`
+              )
+              .join('')
+          : '<tr><td colspan="5" class="center">Không có công nợ tồn đọng.</td></tr>'
+      }
+    </tbody>
+  </table>
+
+  <div style="text-align:right; font-style:italic; margin-top:12px;">
+    Hà Nội, ngày ${now.getDate()} tháng ${now.getMonth() + 1} năm ${now.getFullYear()}
+  </div>
+  <div class="sign-grid">
+    <div><div class="sign-title">Người lập biểu</div><div class="sign-sub">(Ký, ghi rõ họ tên)</div><div>${currentUser ? currentUser.full_name : ''}</div></div>
+    <div><div class="sign-title">Kế toán trưởng</div><div class="sign-sub">(Ký, ghi rõ họ tên)</div></div>
+    <div><div class="sign-title">Giám đốc / Chủ cửa hàng</div><div class="sign-sub">(Ký, đóng dấu)</div></div>
+  </div>
+  <script>window.onload = () => window.print();</script>
+</body>
+</html>`);
+    win.document.close();
+  } catch (err) {
+    showToast(err.message || 'Không thể xuất bản in báo cáo.', 'error');
+  }
 }
 
 initApp();

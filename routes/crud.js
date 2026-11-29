@@ -154,9 +154,11 @@ router.post('/products', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, r
     if (!sku || !sku.trim() || !product_name || !product_name.trim() || !category_id) {
       return res.status(400).json({ error: 'Vui lòng nhập đầy đủ Mã SKU, Tên sản phẩm và Loại hàng.' });
     }
-    if (Number(import_price) < 0 || Number(sale_price) < 0 || Number(stock_qty || 0) < 0 || Number(min_stock || 0) < 0) {
+    if (Number(import_price || 0) < 0 || Number(sale_price) < 0 || Number(stock_qty || 0) < 0 || Number(min_stock || 0) < 0) {
       return res.status(400).json({ error: 'Giá và số lượng tồn không được nhỏ hơn 0.' });
     }
+
+    const effectiveImportPrice = req.session.user.role === 'ThuKho' ? 0 : Number(import_price || 0);
 
     const result = await pool.query(
       `INSERT INTO products (sku, product_name, category_id, brand, unit, import_price, sale_price, stock_qty, min_stock, warranty_months, shelf_location, image_url, specs, is_active)
@@ -167,7 +169,7 @@ router.post('/products', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, r
         Number(category_id),
         (brand || '').trim(),
         (unit || 'Cái').trim(),
-        Number(import_price || 0),
+        effectiveImportPrice,
         Number(sale_price || 0),
         0,
         Number(min_stock ?? 5),
@@ -194,33 +196,57 @@ router.put('/products/:id', requireRole('Admin', 'KeToan', 'ThuKho'), async (req
     if (!sku || !sku.trim() || !product_name || !product_name.trim() || !category_id) {
       return res.status(400).json({ error: 'Vui lòng nhập đầy đủ Mã SKU, Tên sản phẩm và Loại hàng.' });
     }
-    if (Number(import_price) < 0 || Number(sale_price) < 0 || Number(min_stock || 0) < 0) {
+    const isThuKho = req.session.user.role === 'ThuKho';
+    if ((!isThuKho && Number(import_price || 0) < 0) || Number(sale_price) < 0 || Number(min_stock || 0) < 0) {
       return res.status(400).json({ error: 'Giá và tồn tối thiểu không được nhỏ hơn 0.' });
     }
 
-    const result = await pool.query(
-      `UPDATE products
-       SET sku = $1, product_name = $2, category_id = $3, brand = $4, unit = $5,
-           import_price = $6, sale_price = $7, min_stock = $8, warranty_months = $9,
-           shelf_location = $10, image_url = $11, specs = $12, is_active = $13
-       WHERE product_id = $14 RETURNING *`,
-      [
-        sku.trim().toUpperCase(),
-        product_name.trim(),
-        Number(category_id),
-        (brand || '').trim(),
-        (unit || 'Cái').trim(),
-        Number(import_price || 0),
-        Number(sale_price || 0),
-        Number(min_stock ?? 5),
-        Number(warranty_months ?? 12),
-        (shelf_location || '').trim(),
-        (image_url || '').trim() || null,
-        (specs || '').trim(),
-        is_active !== false,
-        req.params.id,
-      ]
-    );
+    const result = isThuKho
+      ? await pool.query(
+          `UPDATE products
+           SET sku = $1, product_name = $2, category_id = $3, brand = $4, unit = $5,
+               sale_price = $6, min_stock = $7, warranty_months = $8,
+               shelf_location = $9, image_url = $10, specs = $11, is_active = $12
+           WHERE product_id = $13 RETURNING *`,
+          [
+            sku.trim().toUpperCase(),
+            product_name.trim(),
+            Number(category_id),
+            (brand || '').trim(),
+            (unit || 'Cái').trim(),
+            Number(sale_price || 0),
+            Number(min_stock ?? 5),
+            Number(warranty_months ?? 12),
+            (shelf_location || '').trim(),
+            (image_url || '').trim() || null,
+            (specs || '').trim(),
+            is_active !== false,
+            req.params.id,
+          ]
+        )
+      : await pool.query(
+          `UPDATE products
+           SET sku = $1, product_name = $2, category_id = $3, brand = $4, unit = $5,
+               import_price = $6, sale_price = $7, min_stock = $8, warranty_months = $9,
+               shelf_location = $10, image_url = $11, specs = $12, is_active = $13
+           WHERE product_id = $14 RETURNING *`,
+          [
+            sku.trim().toUpperCase(),
+            product_name.trim(),
+            Number(category_id),
+            (brand || '').trim(),
+            (unit || 'Cái').trim(),
+            Number(import_price || 0),
+            Number(sale_price || 0),
+            Number(min_stock ?? 5),
+            Number(warranty_months ?? 12),
+            (shelf_location || '').trim(),
+            (image_url || '').trim() || null,
+            (specs || '').trim(),
+            is_active !== false,
+            req.params.id,
+          ]
+        );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
     res.json(result.rows[0]);
   } catch (err) {
@@ -266,11 +292,7 @@ router.get('/customers', requireAuth, async (req, res) => {
     sql += ' ORDER BY customer_id DESC';
 
     const result = await pool.query(sql, params);
-    const rows =
-      req.session.user.role === 'BanHang'
-        ? result.rows.map((p) => ({ ...p, import_price: null }))
-        : result.rows;
-    res.json(rows);
+    res.json(result.rows);
   } catch (err) {
     res.status(500).json({ error: 'Lỗi tải danh sách khách hàng.' });
   }
@@ -292,6 +314,8 @@ router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
       return res.status(400).json({ error: 'Hạn mức công nợ không được âm.' });
     }
 
+    const effectiveCreditLimit = req.session.user.role === 'BanHang' ? 0 : Number(credit_limit || 0);
+
     const result = await pool.query(
       `INSERT INTO customers (customer_name, phone, tax_code, email, customer_group, address, credit_limit)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
@@ -302,7 +326,7 @@ router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
         email ? email.trim() : null,
         customer_group || 'KhachLe',
         (address || '').trim(),
-        Number(credit_limit ?? 10000000),
+        effectiveCreditLimit,
       ]
     );
     res.status(201).json(result.rows[0]);
@@ -324,26 +348,42 @@ router.put('/customers/:id', requireRole('Admin', 'KeToan', 'BanHang'), async (r
     if (email && email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return res.status(400).json({ error: 'Địa chỉ Email không hợp lệ.' });
     }
-    if (Number(credit_limit || 0) < 0) {
+    const isBanHang = req.session.user.role === 'BanHang';
+    if (!isBanHang && Number(credit_limit || 0) < 0) {
       return res.status(400).json({ error: 'Hạn mức công nợ không được âm.' });
     }
 
-    const effectiveCreditLimit = Number(req.params.id) === 1 ? 0 : Number(credit_limit ?? 10000000);
-    const result = await pool.query(
-      `UPDATE customers
-       SET customer_name = $1, phone = $2, tax_code = $3, email = $4, customer_group = $5, address = $6, credit_limit = $7
-       WHERE customer_id = $8 RETURNING *`,
-      [
-        customer_name.trim(),
-        phone.trim(),
-        tax_code ? tax_code.trim() : null,
-        email ? email.trim() : null,
-        customer_group || 'KhachLe',
-        (address || '').trim(),
-        effectiveCreditLimit,
-        req.params.id,
-      ]
-    );
+    const effectiveCreditLimit = Number(req.params.id) === 1 ? 0 : Number(credit_limit || 0);
+    const result = isBanHang
+      ? await pool.query(
+          `UPDATE customers
+           SET customer_name = $1, phone = $2, tax_code = $3, email = $4, customer_group = $5, address = $6
+           WHERE customer_id = $7 RETURNING *`,
+          [
+            customer_name.trim(),
+            phone.trim(),
+            tax_code ? tax_code.trim() : null,
+            email ? email.trim() : null,
+            customer_group || 'KhachLe',
+            (address || '').trim(),
+            req.params.id,
+          ]
+        )
+      : await pool.query(
+          `UPDATE customers
+           SET customer_name = $1, phone = $2, tax_code = $3, email = $4, customer_group = $5, address = $6, credit_limit = $7
+           WHERE customer_id = $8 RETURNING *`,
+          [
+            customer_name.trim(),
+            phone.trim(),
+            tax_code ? tax_code.trim() : null,
+            email ? email.trim() : null,
+            customer_group || 'KhachLe',
+            (address || '').trim(),
+            effectiveCreditLimit,
+            req.params.id,
+          ]
+        );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy khách hàng.' });
     res.json(result.rows[0]);
   } catch (err) {
@@ -437,13 +477,7 @@ router.post('/customers/:id/collect-debt', requireRole('Admin', 'KeToan', 'BanHa
       return res.status(400).json({ error: `Số tiền thu (${amount.toLocaleString('vi-VN')} ₫) vượt quá công nợ hiện tại (${currentDebt.toLocaleString('vi-VN')} ₫).` });
     }
 
-    // Trừ công nợ tổng của khách hàng
-    await client.query('UPDATE customers SET debt_amount = debt_amount - $1 WHERE customer_id = $2', [amount, cust.customer_id]);
-
-    // Phân bổ tiền thu vào các hóa đơn còn nợ (từ cũ nhất đến mới nhất)
-    let remaining = amount;
-    let firstInvoiceId = null;
-    const paidInvoiceNos = [];
+    // Khóa các hóa đơn còn nợ bình thường và kiểm tra hóa đơn đang Chờ trả hàng (ChoTraHang)
     const unpaidInvs = await client.query(
       `SELECT invoice_id, invoice_no, total_amount, paid_amount, debt_amount
        FROM invoices
@@ -451,6 +485,29 @@ router.post('/customers/:id/collect-debt', requireRole('Admin', 'KeToan', 'BanHa
        ORDER BY invoice_date ASC FOR UPDATE`,
       [cust.customer_id]
     );
+    const pendingRet = await client.query(
+      `SELECT COUNT(*)::INT AS cnt, COALESCE(SUM(debt_amount), 0) AS pending_debt
+       FROM invoices
+       WHERE customer_id = $1 AND payment_status = 'ChoTraHang' AND debt_amount > 0`,
+      [cust.customer_id]
+    );
+    const collectibleDebt = unpaidInvs.rows.reduce((sum, inv) => sum + Number(inv.debt_amount), 0);
+    if (Number(pendingRet.rows[0].cnt) > 0 && amount > collectibleDebt) {
+      await client.query('ROLLBACK');
+      const msg =
+        collectibleDebt <= 0
+          ? 'Khách hàng đang có hóa đơn chờ Kho kiểm nhận trả hàng. Vui lòng hoàn tất xử lý trả hàng trước khi thu nợ.'
+          : `Khách hàng đang có hóa đơn chờ Kho kiểm nhận trả hàng (${Number(pendingRet.rows[0].pending_debt).toLocaleString('vi-VN')} ₫). Số tiền tối đa có thể thu ngay cho các hóa đơn bình thường là ${collectibleDebt.toLocaleString('vi-VN')} ₫.`;
+      return res.status(400).json({ error: msg });
+    }
+
+    // Trừ công nợ tổng của khách hàng
+    await client.query('UPDATE customers SET debt_amount = debt_amount - $1 WHERE customer_id = $2', [amount, cust.customer_id]);
+
+    // Phân bổ tiền thu vào các hóa đơn còn nợ (từ cũ nhất đến mới nhất)
+    let remaining = amount;
+    let firstInvoiceId = null;
+    const paidInvoiceNos = [];
     for (const inv of unpaidInvs.rows) {
       if (remaining <= 0) break;
       const invDebt = Number(inv.debt_amount);

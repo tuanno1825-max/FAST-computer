@@ -62,7 +62,7 @@ CREATE TABLE customers (
     email          VARCHAR(120),
     customer_group VARCHAR(30) NOT NULL DEFAULT 'KhachLe' CHECK (customer_group IN ('KhachLe', 'PhongNet', 'DoanhNghiep')),
     address        VARCHAR(255),
-    credit_limit   NUMERIC(15, 2) NOT NULL DEFAULT 10000000 CHECK (credit_limit >= 0),
+    credit_limit   NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),
     debt_amount    NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (debt_amount >= 0),
     created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -134,6 +134,7 @@ CREATE TABLE invoices (
     invoice_no     VARCHAR(30) NOT NULL UNIQUE,
     customer_id    INT NOT NULL,
     user_id        INT NOT NULL,
+    sales_channel  VARCHAR(20) NOT NULL DEFAULT 'TaiQuay' CHECK (sales_channel IN ('TaiQuay', 'Online')),
     invoice_date   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     subtotal       NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
     vat_amount     NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
@@ -141,7 +142,7 @@ CREATE TABLE invoices (
     paid_amount    NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
     debt_amount    NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (debt_amount >= 0),
     payment_method VARCHAR(30) NOT NULL DEFAULT 'TienMat' CHECK (payment_method IN ('TienMat', 'ChuyenKhoan', 'QuetThe', 'CongNo')),
-    payment_status VARCHAR(20) NOT NULL DEFAULT 'DaThanhToan' CHECK (payment_status IN ('DaThanhToan', 'ThanhToanMotPhan', 'GhiNo', 'ChoThanhToan', 'ChoTraHang', 'DaHuy', 'DaDoiTra')),
+    payment_status VARCHAR(20) NOT NULL DEFAULT 'DaThanhToan' CHECK (payment_status IN ('DaThanhToan', 'ThanhToanMotPhan', 'GhiNo', 'ChoThanhToan', 'ChoGiaoHang', 'DangGiao', 'ChoTraHang', 'DaHuy', 'DaDoiTra')),
     notes          TEXT,
     CONSTRAINT fk_invoices_customer FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON UPDATE CASCADE ON DELETE RESTRICT,
     CONSTRAINT fk_invoices_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE RESTRICT
@@ -233,7 +234,7 @@ INSERT INTO products (sku, product_name, category_id, brand, unit, import_price,
 ('VGA-RTX4060', 'VGA ASUS Dual GeForce RTX 4060 OC 8GB', 2, 'ASUS', 'Cái', 7200000, 8290000, 8, 4, 36, 'Dãy B - Kệ 1 - Ô 03', '/images/products/VGA-RTX4060.png', '8GB GDDR6 | 128-bit | PCIe 4.0 | 2 Quạt'),
 ('VGA-RTX3060', 'VGA MSI GeForce RTX 3060 Ventus 2X 12GB', 2, 'MSI', 'Cái', 6100000, 6990000, 2, 4, 36, 'Dãy B - Kệ 1 - Ô 02', '/images/products/VGA-RTX3060.png', '12GB GDDR6 | 192-bit | PCIe 4.0 | 2 Quạt'),
 ('VGA-RX6600', 'VGA Sapphire Pulse AMD Radeon RX 6600 8GB', 2, 'AMD', 'Cái', 4800000, 5590000, 6, 3, 36, 'Dãy B - Kệ 2 - Ô 01', '/images/products/VGA-RX6600.png', '8GB GDDR6 | 128-bit | PCIe 4.0 | Tối ưu 1080p'),
-('VGA-RTX4070S', 'VGA Gigabyte GeForce RTX 4070 SUPER Gaming OC 12GB', 2, 'Gigabyte', 'Cái', 15800000, 17690000, 3, 4, 36, 'Dãy B - Kệ 1 - Ô 04', '/images/products/VGA-RTX4070S.png', '12GB GDDR6X | 192-bit | DLSS 3 | 3 Quạt Windforce'),
+('VGA-RTX4070S', 'VGA Gigabyte GeForce RTX 4070 SUPER Gaming OC 12GB', 2, 'Gigabyte', 'Cái', 15800000, 17690000, 3, 4, 36, 'Trưng bày - Ô 01 (Tủ kính CPU/VGA)', '/images/products/VGA-RTX4070S.png', '12GB GDDR6X | 192-bit | DLSS 3 | 3 Quạt Windforce'),
 ('RAM-GSK-32G', 'RAM G.Skill Trident Z5 RGB 32GB (2x16GB) DDR5 6000MHz', 3, 'G.Skill', 'Bộ', 2650000, 3190000, 11, 4, 36, 'Dãy C - Kệ 1 - Ô 04', '/images/products/RAM-GSK-32G.png', '32GB (2x16GB) DDR5 | Bus 6000MHz | CL30 | RGB'),
 ('RAM-COS-16G', 'RAM Corsair Vengeance LPX 16GB DDR4 3200MHz', 3, 'Corsair', 'Thanh', 780000, 990000, 25, 10, 36, 'Dãy C - Kệ 1 - Ô 02', '/images/products/RAM-COS-16G.png', '16GB (1x16GB) DDR4 | Bus 3200MHz | CL16'),
 ('SSD-WD-SN770-1T', 'SSD WD Black SN770 1TB M.2 NVMe Gen4', 4, 'WD', 'Chiếc', 1550000, 1890000, 9, 4, 60, 'Dãy C - Kệ 2 - Ô 02', '/images/products/SSD-WD-SN770-1T.png', '1TB M.2 NVMe PCIe 4.0 | Đọc 5150MB/s'),
@@ -243,13 +244,13 @@ INSERT INTO products (sku, product_name, category_id, brand, unit, import_price,
 ('PSU-COS-650W', 'Nguồn Corsair CX650 650W 80 Plus Bronze', 6, 'Corsair', 'Chiếc', 1250000, 1590000, 12, 5, 36, 'Dãy B - Kệ 3 - Ô 02', '/images/products/PSU-COS-650W.png', '650W Công suất thực | 80 Plus Bronze | Quạt 120mm'),
 ('COOL-AK400', 'Tản nhiệt khí DeepCool AK400 Digital', 7, 'DeepCool', 'Chiếc', 620000, 850000, 15, 5, 24, 'Dãy A - Kệ 3 - Ô 01', '/images/products/COOL-AK400.png', '4 Ống đồng | Màn hình hiển thị nhiệt độ CPU | LGA1700/AM5'),
 ('HDD-SEA-2TB', 'Ổ cứng HDD Seagate Barracuda 2TB 7200rpm', 4, 'Seagate', 'Chiếc', 1350000, 1690000, 8, 3, 24, 'Dãy C - Kệ 3 - Ô 01', '/images/products/HDD-SEA-2TB.jpg', '2TB | 3.5 inch SATA III | 7200rpm | Cache 256MB'),
-('MON-LG-24GN', 'Màn hình LG UltraGear 24GN65R-B 24" IPS 144Hz', 8, 'LG', 'Chiếc', 3450000, 4190000, 6, 3, 24, 'Dãy D - Kệ 2 - Ô 02', '/images/products/MON-LG-24GN.jpg', '24 inch FHD | Tấm nền IPS | 144Hz | 1ms GtG'),
+('MON-LG-24GN', 'Màn hình LG UltraGear 24GN65R-B 24" IPS 144Hz', 8, 'LG', 'Chiếc', 3450000, 4190000, 6, 3, 24, 'Trưng bày - Ô 02 (Kệ Màn hình)', '/images/products/MON-LG-24GN.jpg', '24 inch FHD | Tấm nền IPS | 144Hz | 1ms GtG'),
 ('GEAR-LOGI-G304', 'Chuột không dây Logitech G304 Lightspeed', 9, 'Logitech', 'Chiếc', 680000, 890000, 14, 5, 24, 'Dãy D - Kệ 3 - Ô 01', '/images/products/GEAR-LOGI-G304.png', 'Cảm biến HERO 12000 DPI | Không dây Lightspeed 1ms'),
 ('GEAR-AKKO-3087', 'Bàn phím cơ Akko 3087 RF Matcha Red Bean', 9, 'Akko', 'Chiếc', 1150000, 1490000, 9, 4, 12, 'Dãy D - Kệ 3 - Ô 02', '/images/products/GEAR-AKKO-3087.png', 'Layout TKL 87 phím | Dual Mode | Switch Akko Cream Yellow'),
 ('ACC-TPLINK-AX', 'Card Wi-Fi 6 & Bluetooth 5.2 TP-Link Archer TX55E', 10, 'TP-Link', 'Chiếc', 750000, 990000, 10, 4, 24, 'Dãy D - Kệ 4 - Ô 01', '/images/products/ACC-TPLINK-AX.png', 'PCIe Wi-Fi 6 AX3000 | Bluetooth 5.2 | 2 Ăng-ten rời'),
 ('ACC-MX4-4G', 'Keo tản nhiệt Arctic MX-4 (Tuýp 4g)', 10, 'Arctic', 'Tuýp', 110000, 180000, 30, 10, 12, 'Dãy A - Kệ 3 - Ô 03', '/images/products/ACC-MX4-4G.jpg', 'Dẫn nhiệt 8.5 W/mK | Không dẫn điện | Kèm que trét'),
 ('CPU-I3-12100F', 'CPU Intel Core i3-12100F (4 nhân 8 luồng)', 1, 'Intel', 'Cái', 1850000, 2290000, 12, 4, 36, 'Dãy A - Kệ 1 - Ô 01', '/images/products/CPU-I3-12100F.png', 'Socket LGA1700 | 4 Nhân 8 Luồng | Boost 4.3GHz'),
-('CPU-R7-7800X3D', 'CPU AMD Ryzen 7 7800X3D (3D V-Cache Gaming)', 1, 'AMD', 'Cái', 9400000, 10890000, 4, 2, 36, 'Dãy A - Kệ 2 - Ô 02', '/images/products/CPU-R7-7800X3D.png', 'Socket AM5 | 8 Nhân 16 Luồng | 96MB L3 Cache'),
+('CPU-R7-7800X3D', 'CPU AMD Ryzen 7 7800X3D (3D V-Cache Gaming)', 1, 'AMD', 'Cái', 9400000, 10890000, 4, 2, 36, 'Trưng bày - Ô 01 (Tủ kính CPU/VGA)', '/images/products/CPU-R7-7800X3D.png', 'Socket AM5 | 8 Nhân 16 Luồng | 96MB L3 Cache'),
 ('VGA-GTX1650', 'VGA Gigabyte GeForce GTX 1650 D6 OC 4GB', 2, 'Gigabyte', 'Cái', 3100000, 3690000, 9, 4, 36, 'Dãy B - Kệ 1 - Ô 01', '/images/products/VGA-GTX1650.jpg', '4GB GDDR6 | 128-bit | Không cần nguồn phụ'),
 ('VGA-RX7800XT', 'VGA Sapphire Nitro+ AMD Radeon RX 7800 XT 16GB', 2, 'AMD', 'Cái', 12900000, 14590000, 3, 2, 36, 'Dãy B - Kệ 2 - Ô 02', '/images/products/VGA-RX7800XT.png', '16GB GDDR6 | 256-bit | PCIe 4.0 | 3 Quạt Tri-X'),
 ('RAM-KST-8G', 'RAM Kingston Fury Beast 8GB DDR4 3200MHz', 3, 'Kingston', 'Thanh', 420000, 550000, 20, 6, 36, 'Dãy C - Kệ 1 - Ô 01', '/images/products/RAM-KST-8G.png', '8GB (1x8GB) DDR4 | Bus 3200MHz | CL16'),
@@ -268,16 +269,16 @@ INSERT INTO products (sku, product_name, category_id, brand, unit, import_price,
 ('CASE-NZXT-H6', 'Vỏ Case NZXT H6 Flow Kính Bể Cá (ATX)', 7, 'NZXT', 'Chiếc', 2450000, 2890000, 4, 2, 24, 'Dãy B - Kệ 4 - Ô 03', '/images/products/CASE-NZXT-H6.jpg', 'Thiết kế 2 buồng kính bể cá | Hỗ trợ Radiator 360mm'),
 ('COOL-LT520', 'Tản nhiệt nước AIO DeepCool LT520 240mm', 7, 'DeepCool', 'Chiếc', 2150000, 2590000, 5, 2, 60, 'Dãy A - Kệ 3 - Ô 02', '/images/products/COOL-LT520.png', 'Radiator 240mm | Block bơm vô cực ARGB | LGA1700/AM5'),
 ('MON-DELL-E2222H', 'Màn hình Dell E2222H 21.5" FHD VA 60Hz', 8, 'Dell', 'Chiếc', 2150000, 2590000, 9, 4, 36, 'Dãy D - Kệ 2 - Ô 01', '/images/products/MON-DELL-E2222H.jpg', '21.5 inch FHD | Tấm nền VA | Cổng DP + VGA | Văn phòng'),
-('MON-ASUS-VG249Q3A', 'Màn hình Gaming ASUS TUF VG249Q3A 24" IPS 180Hz', 8, 'ASUS', 'Chiếc', 3250000, 3890000, 8, 3, 36, 'Dãy D - Kệ 2 - Ô 03', '/images/products/MON-ASUS-VG249Q3A.jpg', '24 inch FHD | Fast IPS | 180Hz | 1ms GTG | Loa tích hợp'),
+('MON-ASUS-VG249Q3A', 'Màn hình Gaming ASUS TUF VG249Q3A 24" IPS 180Hz', 8, 'ASUS', 'Chiếc', 3250000, 3890000, 8, 3, 36, 'Trưng bày - Ô 02 (Kệ Màn hình)', '/images/products/MON-ASUS-VG249Q3A.jpg', '24 inch FHD | Fast IPS | 180Hz | 1ms GTG | Loa tích hợp'),
 ('MON-GIGA-M27Q', 'Màn hình Gigabyte M27Q 27" 2K QHD IPS 180Hz', 8, 'Gigabyte', 'Chiếc', 5600000, 6490000, 4, 2, 36, 'Dãy D - Kệ 2 - Ô 04', '/images/products/MON-GIGA-M27Q.png', '27 inch 2K (2560x1440) | SS IPS | 180Hz | KVM Switch'),
 ('MON-ZOWIE-XL2546X', 'Màn hình Esports BenQ ZOWIE XL2546X 24.5" 240Hz', 8, 'BenQ', 'Chiếc', 10500000, 11990000, 2, 2, 36, 'Dãy D - Kệ 2 - Ô 04', '/images/products/MON-ZOWIE-XL2546X.jpg', '24.5 inch FHD | Fast TN | 240Hz | DyAc 2 Esports'),
-('GEAR-LOGI-GPX2', 'Chuột Gaming Logitech G Pro X Superlight 2', 9, 'Logitech', 'Chiếc', 2950000, 3490000, 6, 3, 24, 'Dãy D - Kệ 3 - Ô 01', '/images/products/GEAR-LOGI-GPX2.png', 'Siêu nhẹ 60g | Cảm biến HERO 2 32000 DPI | Polling 4000Hz'),
-('GEAR-AULA-F75', 'Bàn phím cơ không dây AULA F75 Gasket Mount', 9, 'AULA', 'Chiếc', 980000, 1290000, 12, 4, 12, 'Dãy D - Kệ 3 - Ô 02', '/images/products/GEAR-AULA-F75.png', 'Layout 75% | 3 Mode Kết nối | Núm xoay | Mạch xuôi Hot-swap'),
-('GEAR-HYP-CLOUD3', 'Tai nghe Gaming HyperX Cloud III (Đen Đỏ)', 9, 'HyperX', 'Chiếc', 1650000, 2090000, 7, 3, 24, 'Dãy D - Kệ 3 - Ô 03', '/images/products/GEAR-HYP-CLOUD3.png', 'Driver 53mm | Đệm tai Memory Foam | Mic chống ồn'),
+('GEAR-LOGI-GPX2', 'Chuột Gaming Logitech G Pro X Superlight 2', 9, 'Logitech', 'Chiếc', 2950000, 3490000, 6, 3, 24, 'Trưng bày - Ô 03 (Kệ Gaming Gear)', '/images/products/GEAR-LOGI-GPX2.png', 'Siêu nhẹ 60g | Cảm biến HERO 2 32000 DPI | Polling 4000Hz'),
+('GEAR-AULA-F75', 'Bàn phím cơ không dây AULA F75 Gasket Mount', 9, 'AULA', 'Chiếc', 980000, 1290000, 12, 4, 12, 'Trưng bày - Ô 03 (Kệ Gaming Gear)', '/images/products/GEAR-AULA-F75.png', 'Layout 75% | 3 Mode Kết nối | Núm xoay | Mạch xuôi Hot-swap'),
+('GEAR-HYP-CLOUD3', 'Tai nghe Gaming HyperX Cloud III (Đen Đỏ)', 9, 'HyperX', 'Chiếc', 1650000, 2090000, 7, 3, 24, 'Trưng bày - Ô 03 (Kệ Gaming Gear)', '/images/products/GEAR-HYP-CLOUD3.png', 'Driver 53mm | Đệm tai Memory Foam | Mic chống ồn'),
 ('GEAR-PAD-900', 'Lót chuột Gaming DareU ESP109 XL (900x400x5mm)', 9, 'DareU', 'Chiếc', 120000, 190000, 25, 8, 6, 'Dãy D - Kệ 3 - Ô 04', '/images/products/GEAR-PAD-900.png', 'Kích thước 900x400mm | Dày 5mm | Bo viền chống tưa'),
-('ACC-NBF80', 'Giá đỡ màn hình đơn North Bayou NB F80', 10, 'North Bayou', 'Chiếc', 320000, 450000, 14, 5, 12, 'Dãy D - Kệ 4 - Ô 03', '/images/products/ACC-NBF80.jpg', 'Tay nâng khí nén | Hỗ trợ màn 17"-30" | Tải trọng 2-9kg'),
+('ACC-NBF80', 'Giá đỡ màn hình đơn North Bayou NB F80', 10, 'North Bayou', 'Chiếc', 320000, 450000, 14, 5, 12, 'Trưng bày - Ô 04 (Quầy Phụ kiện)', '/images/products/ACC-NBF80.jpg', 'Tay nâng khí nén | Hỗ trợ màn 17"-30" | Tải trọng 2-9kg'),
 ('ACC-UGREEN-DP14', 'Cáp xuất hình Ugreen DisplayPort 1.4 8K60Hz (2m)', 10, 'Ugreen', 'Sợi', 160000, 250000, 20, 6, 18, 'Dãy D - Kệ 4 - Ô 02', '/images/products/ACC-UGREEN-DP14.jpg', 'Băng thông 32.4Gbps | Hỗ trợ 2K 240Hz / 4K 144Hz'),
-('ACC-FAN-3IN1', 'Bộ 3 Fan Case Thermalright TL-C12C-S ARGB', 10, 'Thermalright', 'Bộ', 290000, 390000, 12, 4, 12, 'Dãy A - Kệ 3 - Ô 04', '/images/products/ACC-FAN-3IN1.png', '3 Quạt 120mm PWM | LED ARGB 5V | Kèm hub chia');
+('ACC-FAN-3IN1', 'Bộ 3 Fan Case Thermalright TL-C12C-S ARGB', 10, 'Thermalright', 'Bộ', 290000, 390000, 12, 4, 12, 'Trưng bày - Ô 04 (Quầy Phụ kiện)', '/images/products/ACC-FAN-3IN1.png', '3 Quạt 120mm PWM | LED ARGB 5V | Kèm hub chia');
 
 INSERT INTO warranty_serials (product_id, receipt_id, invoice_id, serial_number, status) VALUES
 (1, 1, NULL, 'SN-I5-2026-0001', 'TrongKho'),
@@ -297,9 +298,9 @@ INSERT INTO purchase_details (receipt_id, product_id, quantity, import_price, li
 (2, 12, 4, 1950000, 7800000);
 
 INSERT INTO invoices (invoice_no, customer_id, user_id, invoice_date, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes) VALUES
-('HD-202611-001', 3, 3, CURRENT_TIMESTAMP - INTERVAL '2 days', 13180000, 1318000, 14498000, 14498000, 0, 'ChuyenKhoan', 'DaThanhToan', 'Bán bộ CPU + VGA cho Gaming Net'),
-('HD-202611-002', 2, 3, CURRENT_TIMESTAMP - INTERVAL '4 hours', 8260000, 826000, 9086000, 4586000, 4500000, 'ChuyenKhoan', 'ThanhToanMotPhan', 'Công ty Kiến An thanh toán trước 4.586tr, ghi nợ 4.5tr'),
-('HD-202611-003', 4, 3, CURRENT_TIMESTAMP - INTERVAL '1 hour', 3280000, 328000, 3608000, 2408000, 1200000, 'TienMat', 'ThanhToanMotPhan', 'Chị Hà mua SSD + RAM');
+('HD-202611-001', 3, 4, CURRENT_TIMESTAMP - INTERVAL '2 days', 13180000, 1318000, 14498000, 14498000, 0, 'ChuyenKhoan', 'DaThanhToan', 'Bán bộ CPU + VGA cho Gaming Net'),
+('HD-202611-002', 2, 4, CURRENT_TIMESTAMP - INTERVAL '4 hours', 8260000, 826000, 9086000, 4586000, 4500000, 'ChuyenKhoan', 'ThanhToanMotPhan', 'Công ty Kiến An thanh toán trước 4.586tr, ghi nợ 4.5tr'),
+('HD-202611-003', 4, 4, CURRENT_TIMESTAMP - INTERVAL '1 hour', 3280000, 328000, 3608000, 2408000, 1200000, 'TienMat', 'ThanhToanMotPhan', 'Chị Hà mua SSD + RAM');
 
 INSERT INTO invoice_details (invoice_id, product_id, quantity, unit_price, line_total) VALUES
 (1, 1, 1, 4890000, 4890000),
@@ -310,8 +311,8 @@ INSERT INTO invoice_details (invoice_id, product_id, quantity, unit_price, line_
 (3, 10, 1, 990000, 990000);
 
 INSERT INTO payments (payment_no, payment_type, invoice_id, receipt_id, user_id, amount, payment_method, notes) VALUES
-('PT-202611-001', 'Thu', 1, NULL, 3, 14498000, 'ChuyenKhoan', 'Thu tiền hóa đơn HD-202611-001'),
+('PT-202611-001', 'Thu', 1, NULL, 4, 14498000, 'ChuyenKhoan', 'Thu tiền hóa đơn HD-202611-001'),
 ('PT-202611-002', 'Thu', 2, NULL, 2, 4586000, 'ChuyenKhoan', 'Thu tạm ứng hóa đơn HD-202611-002'),
-('PT-202611-003', 'Thu', 3, NULL, 3, 2408000, 'TienMat', 'Thu tạm ứng hóa đơn HD-202611-003'),
+('PT-202611-003', 'Thu', 3, NULL, 4, 2408000, 'TienMat', 'Thu tạm ứng hóa đơn HD-202611-003'),
 ('PC-202611-001', 'Chi', NULL, 1, 2, 27000000, 'ChuyenKhoan', 'Thanh toán 1 phần phiếu nhập PN-202611-001'),
 ('PC-202611-002', 'Chi', NULL, 2, 2, 11000000, 'ChuyenKhoan', 'Thanh toán 1 phần phiếu nhập PN-202611-002');

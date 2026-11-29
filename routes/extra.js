@@ -201,7 +201,7 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
 
     const invParams = [];
     const recParams = [];
-    const invConds = ["i.payment_status NOT IN ('DaHuy', 'DaDoiTra', 'ChoTraHang')"];
+    const invConds = ["i.payment_status NOT IN ('DaHuy', 'DaDoiTra', 'ChoTraHang', 'ChoThanhToan', 'ChoGiaoHang', 'DangGiao')"];
     const recConds = ['1=1'];
 
     if (from) {
