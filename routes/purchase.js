@@ -88,7 +88,8 @@ router.get('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
     if (unpaidOnly) {
       sql += ' AND pr.total_amount > pr.paid_amount';
     }
-    sql += ' ORDER BY pr.receipt_date DESC';
+    const hasFilter = Boolean((req.query.q || '').trim() || fromDate || toDate || unpaidOnly);
+    sql += ` ORDER BY pr.receipt_date DESC LIMIT ${hasFilter ? 200 : 50}`;
 
     const result = await pool.query(sql, params);
     res.json(result.rows);

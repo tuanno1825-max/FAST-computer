@@ -108,6 +108,9 @@ router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
       where.push(`i.payment_status IN ('DaHuy', 'DaDoiTra')`);
     }
 
+    const hasFilter = Boolean((req.query.q || '').trim() || from || to || status || channel);
+    const rowLimit = hasFilter ? 200 : 50;
+
     const result = await pool.query(
       `SELECT i.*, c.customer_name, c.phone AS customer_phone, u.full_name AS staff_name,
               EXISTS (SELECT 1 FROM payments pm WHERE pm.invoice_id = i.invoice_id AND pm.payment_type = 'Chi') AS has_refund
@@ -115,7 +118,8 @@ router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
        JOIN customers c ON i.customer_id = c.customer_id
        JOIN users u ON i.user_id = u.user_id
        WHERE ${where.join(' AND ')}
-       ORDER BY i.invoice_date DESC`,
+       ORDER BY i.invoice_date DESC
+       LIMIT ${rowLimit}`,
       params
     );
     res.json(result.rows);

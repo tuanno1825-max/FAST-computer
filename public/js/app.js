@@ -465,7 +465,9 @@ async function renderProductsTab(q = '', catId = '', stockStatus = 'all', sort =
   cachedProducts = rows;
   cachedCategories = cats;
 
-  document.getElementById('prodBody').innerHTML = rows.length
+  const prodBody = document.getElementById('prodBody');
+  if (!prodBody) return;
+  prodBody.innerHTML = rows.length
     ? rows
         .map(
           (p) => `
@@ -2172,6 +2174,8 @@ async function renderSalesTab(q = '', from = '', to = '', status = '', channel =
   if (channel) params.set('channel', channel);
 
   const rows = await apiFetch(`/api/invoices?${params.toString()}`);
+  const invBodyEl = document.getElementById('invBody');
+  if (!invBodyEl) return;
 
   const activeRows = rows.filter((i) => !['DaHuy', 'DaDoiTra', 'ChoTraHang'].includes(i.payment_status));
   const recognizedRevRows = activeRows.filter((i) => !isOnlinePendingInvoice(i));
@@ -3960,6 +3964,7 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
   if (to) params.set('to', to);
 
   const data = await apiFetch(`/api/payments?${params.toString()}`);
+  if (!document.getElementById('finBody')) return;
   const rows = data.payments || [];
   cachedFinancePayments = rows;
   const totalThu = rows.filter((r) => r.payment_type === 'Thu').reduce((s, r) => s + Number(r.amount || 0), 0);

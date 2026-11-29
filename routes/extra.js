@@ -48,6 +48,9 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
       where.push(`DATE(pm.payment_date) <= $${params.length}`);
     }
 
+    const hasFilter = Boolean((req.query.q || '').trim() || type || method || from || to);
+    const rowLimit = hasFilter ? 200 : 50;
+
     const [rowsRes, debtRes] = await Promise.all([
       pool.query(
         `SELECT pm.*, u.full_name AS staff_name, i.invoice_no, pr.receipt_no
@@ -56,7 +59,8 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
          LEFT JOIN invoices i ON pm.invoice_id = i.invoice_id
          LEFT JOIN purchase_receipts pr ON pm.receipt_id = pr.receipt_id
          WHERE ${where.join(' AND ')}
-         ORDER BY pm.payment_date DESC`,
+         ORDER BY pm.payment_date DESC
+         LIMIT ${rowLimit}`,
         params
       ),
       pool.query(`
@@ -113,6 +117,9 @@ router.get('/warranty', requireRole('Admin', 'BanHang', 'ThuKho'), async (req, r
       where.push(`ws.status = $${params.length}`);
     }
 
+    const hasFilter = Boolean((req.query.q || '').trim() || status);
+    const rowLimit = hasFilter ? 200 : 50;
+
     const result = await pool.query(
       `SELECT ws.serial_id, ws.serial_number, ws.status, ws.created_at,
               p.product_id, p.sku, p.product_name, p.warranty_months,
@@ -126,7 +133,8 @@ router.get('/warranty', requireRole('Admin', 'BanHang', 'ThuKho'), async (req, r
        LEFT JOIN invoices i ON ws.invoice_id = i.invoice_id
        LEFT JOIN customers c ON i.customer_id = c.customer_id
        WHERE ${where.join(' AND ')}
-       ORDER BY ws.serial_id DESC`,
+       ORDER BY ws.serial_id DESC
+       LIMIT ${rowLimit}`,
       params
     );
     res.json(result.rows);

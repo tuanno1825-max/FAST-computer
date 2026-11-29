@@ -65,7 +65,10 @@ async function loadCategories() {
 
 function selectCategory(catId) {
   selectedCategoryId = catId;
-  loadCategories();
+  document.querySelectorAll('#categoryFilterList .cat-btn').forEach((btn) => {
+    const isTarget = btn.getAttribute('onclick') === `selectCategory('${catId}')`;
+    btn.classList.toggle('active', isTarget);
+  });
   loadProducts();
 }
 
@@ -92,7 +95,10 @@ async function loadBrands() {
 
 function selectBrand(brand) {
   selectedBrand = brand;
-  loadBrands();
+  document.querySelectorAll('#brandFilterList .cat-btn').forEach((btn) => {
+    const isTarget = btn.getAttribute('onclick') === `selectBrand('${brand}')`;
+    btn.classList.toggle('active', isTarget);
+  });
   loadProducts();
 }
 
