@@ -110,7 +110,13 @@ router.get('/products', requireAuth, async (req, res) => {
     const isLite = req.query.lite === '1';
     const cols = isLite
       ? 'p.product_id, p.sku, p.product_name, p.category_id, p.brand, p.unit, p.import_price, p.sale_price, p.stock_qty, p.min_stock, p.warranty_months, p.shelf_location, p.is_active, c.category_name'
-      : 'p.*, c.category_name';
+      : `p.*, c.category_name,
+         (
+           EXISTS (SELECT 1 FROM invoice_details id WHERE id.product_id = p.product_id)
+           OR EXISTS (SELECT 1 FROM purchase_details pd WHERE pd.product_id = p.product_id)
+           OR EXISTS (SELECT 1 FROM stock_adjustments sa WHERE sa.product_id = p.product_id)
+           OR EXISTS (SELECT 1 FROM warranty_serials ws WHERE ws.product_id = p.product_id)
+         ) AS has_transactions`;
 
     let sql = `
       SELECT ${cols}
@@ -279,18 +285,20 @@ router.get('/customers', requireAuth, async (req, res) => {
     const group = (req.query.customer_group || '').trim();
 
     let sql = `
-      SELECT * FROM customers
-      WHERE (customer_name ILIKE $1 OR phone ILIKE $1 OR COALESCE(address, '') ILIKE $1 OR COALESCE(tax_code, '') ILIKE $1 OR COALESCE(email, '') ILIKE $1)
+      SELECT c.*,
+             EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.customer_id) AS has_transactions
+      FROM customers c
+      WHERE (c.customer_name ILIKE $1 OR c.phone ILIKE $1 OR COALESCE(c.address, '') ILIKE $1 OR COALESCE(c.tax_code, '') ILIKE $1 OR COALESCE(c.email, '') ILIKE $1)
     `;
     const params = [q];
     if (hasDebt) {
-      sql += ' AND debt_amount > 0';
+      sql += ' AND c.debt_amount > 0';
     }
     if (group) {
       params.push(group);
-      sql += ` AND customer_group = $${params.length}`;
+      sql += ` AND c.customer_group = $${params.length}`;
     }
-    sql += ' ORDER BY customer_id DESC';
+    sql += ' ORDER BY c.customer_id DESC';
 
     const result = await pool.query(sql, params);
     res.json(result.rows);
@@ -575,14 +583,16 @@ router.get('/suppliers', requireAuth, async (req, res) => {
     const hasDebt = req.query.has_debt === 'true';
 
     let sql = `
-      SELECT * FROM suppliers
-      WHERE (supplier_name ILIKE $1 OR phone ILIKE $1 OR COALESCE(tax_code, '') ILIKE $1
-             OR COALESCE(sale_contact, '') ILIKE $1 OR COALESCE(bank_account, '') ILIKE $1)
+      SELECT s.*,
+             EXISTS (SELECT 1 FROM purchase_receipts pr WHERE pr.supplier_id = s.supplier_id) AS has_transactions
+      FROM suppliers s
+      WHERE (s.supplier_name ILIKE $1 OR s.phone ILIKE $1 OR COALESCE(s.tax_code, '') ILIKE $1
+             OR COALESCE(s.sale_contact, '') ILIKE $1 OR COALESCE(s.bank_account, '') ILIKE $1)
     `;
     if (hasDebt) {
-      sql += ' AND payable_balance > 0';
+      sql += ' AND s.payable_balance > 0';
     }
-    sql += ' ORDER BY supplier_id DESC';
+    sql += ' ORDER BY s.supplier_id DESC';
 
     const result = await pool.query(sql, [q]);
     res.json(result.rows);

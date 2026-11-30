@@ -519,7 +519,7 @@ async function renderProductsTab(q = '', catId = '', stockStatus = 'all', sort =
           <div class="action-btns">
             <button class="btn btn-outline btn-sm" title="Xem chi tiết" onclick='viewProductDetail(${JSON.stringify(p).replace(/'/g, "&#39;")})'>👁️</button>
             ${canEdit ? `<button class="btn btn-outline btn-sm" onclick='openProductModal(${JSON.stringify(p).replace(/'/g, "&#39;")})'>Sửa</button>` : ''}
-            ${canDelete ? `<button class="btn btn-danger btn-sm" onclick="deleteProduct(${p.product_id})">Xóa</button>` : ''}
+            ${canDelete ? `<button class="btn btn-danger btn-sm" ${p.has_transactions ? 'disabled title="Sản phẩm đã có lịch sử nhập/xuất kho — không thể xóa (dùng Sửa → Ngừng kinh doanh)"' : ''} onclick="deleteProduct(${p.product_id})">Xóa</button>` : ''}
           </div>
         </td>
       </tr>`
@@ -870,7 +870,7 @@ async function renderCustomersTab(q = '', hasDebt = false, group = '') {
             <button class="btn btn-outline btn-sm" onclick='openCustomerModal(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Sửa</button>
             ${
               canDelete && !isDefault
-                ? `<button class="btn btn-danger btn-sm" ${hasDebtNow ? 'disabled title="Không thể xóa khách đang có công nợ"' : ''} onclick="deleteCustomer(${c.customer_id})">Xóa</button>`
+                ? `<button class="btn btn-danger btn-sm" ${hasDebtNow || c.has_transactions ? `disabled title="${hasDebtNow ? 'Không thể xóa khách đang có công nợ' : 'Khách hàng đã phát sinh hóa đơn giao dịch — không thể xóa'}"` : ''} onclick="deleteCustomer(${c.customer_id})">Xóa</button>`
                 : ''
             }
           </div>
@@ -1205,7 +1205,7 @@ async function renderSuppliersTab(q = '', hasDebt = false) {
             <button class="btn btn-outline btn-sm" onclick="viewSupplierHistory(${s.supplier_id})">📜 Lịch sử</button>
             ${canPay && hasDebtNow ? `<button class="btn btn-warning btn-sm" onclick='openPaySupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>💸 Trả nợ</button>` : ''}
             <button class="btn btn-outline btn-sm" onclick='openSupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>Sửa</button>
-            ${canDelete ? `<button class="btn btn-danger btn-sm" ${hasDebtNow ? 'disabled title="Không thể xóa NCC đang có dư nợ phải trả"' : ''} onclick="deleteSupplier(${s.supplier_id})">Xóa</button>` : ''}
+            ${canDelete ? `<button class="btn btn-danger btn-sm" ${hasDebtNow || s.has_transactions ? `disabled title="${hasDebtNow ? 'Không thể xóa NCC đang có dư nợ phải trả' : 'Nhà cung cấp đã phát sinh phiếu nhập hàng — không thể xóa'}"` : ''} onclick="deleteSupplier(${s.supplier_id})">Xóa</button>` : ''}
           </div>
         </td>
       </tr>`;
