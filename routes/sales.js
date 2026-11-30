@@ -99,6 +99,8 @@ router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
     }
     if (status === 'debt') {
       where.push(`i.debt_amount > 0 AND i.payment_status IN ('GhiNo', 'ThanhToanMotPhan')`);
+    } else if (status === 'overdue') {
+      where.push(`i.debt_amount > 0 AND i.payment_status IN ('GhiNo', 'ThanhToanMotPhan') AND i.due_date IS NOT NULL AND i.due_date < CURRENT_DATE`);
     } else if (status === 'pending' || status === 'online_pending') {
       where.push(`i.payment_status IN ('ChoThanhToan', 'ChoGiaoHang', 'DangGiao')`);
     } else if (status === 'pending_return') {
@@ -296,6 +298,7 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
     }
 
     const debtAmount = totalAmount - paid;
+    let dueDateSql = null;
     if (debtAmount > 0) {
       if (Number(customer_id) === 1) {
         await client.query('ROLLBACK');
@@ -304,7 +307,7 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
         });
       }
       const custRes = await client.query(
-        'SELECT customer_name, debt_amount, credit_limit FROM customers WHERE customer_id = $1 FOR UPDATE',
+        'SELECT customer_name, debt_amount, credit_limit, payment_term_days FROM customers WHERE customer_id = $1 FOR UPDATE',
         [Number(customer_id)]
       );
       if (custRes.rows.length === 0) {
@@ -320,6 +323,10 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
           error: `Vượt hạn mức công nợ của "${cust.customer_name}"! Hạn mức tối đa: ${limit.toLocaleString('vi-VN')} ₫, tổng nợ sau đơn này sẽ là: ${newTotalDebt.toLocaleString('vi-VN')} ₫.`,
         });
       }
+      const termDays = Math.max(Number(cust.payment_term_days || 0), 7);
+      const d = new Date();
+      d.setDate(d.getDate() + termDays);
+      dueDateSql = d.toISOString().slice(0, 10);
     }
 
     let paymentStatus = 'DaThanhToan';
@@ -330,12 +337,13 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
 
     const invoiceNo = genDocNo('HD');
     const invRes = await client.query(
-      `INSERT INTO invoices (invoice_no, customer_id, user_id, sales_channel, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes)
-       VALUES ($1, $2, $3, 'TaiQuay', $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+      `INSERT INTO invoices (invoice_no, customer_id, user_id, sales_channel, due_date, subtotal, vat_amount, total_amount, paid_amount, debt_amount, payment_method, payment_status, notes)
+       VALUES ($1, $2, $3, 'TaiQuay', $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [
         invoiceNo,
         Number(customer_id),
         req.session.user.user_id,
+        dueDateSql,
         subtotal,
         vatAmount,
         totalAmount,
@@ -849,6 +857,32 @@ router.post('/:id/collect', requireRole('Admin', 'BanHang', 'KeToan'), async (re
     res.status(500).json({ error: 'Lỗi xác nhận thu tiền: ' + err.message });
   } finally {
     client.release();
+  }
+});
+
+// Admin / Kế toán gia hạn ngày thanh toán cho hóa đơn đang còn nợ (TK 131)
+router.put('/:id/due-date', requireRole('Admin', 'KeToan'), async (req, res) => {
+  try {
+    const { due_date } = req.body;
+    if (!due_date || !/^\d{4}-\d{2}-\d{2}$/.test(due_date)) {
+      return res.status(400).json({ error: 'Vui lòng chọn ngày hạn thanh toán hợp lệ.' });
+    }
+    const check = await pool.query(
+      'SELECT invoice_id, debt_amount, payment_status FROM invoices WHERE invoice_id = $1',
+      [req.params.id]
+    );
+    if (check.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy hóa đơn.' });
+    const inv = check.rows[0];
+    if (!['GhiNo', 'ThanhToanMotPhan'].includes(inv.payment_status) || Number(inv.debt_amount) <= 0) {
+      return res.status(400).json({ error: 'Chỉ gia hạn được các hóa đơn đang ghi nợ TK 131.' });
+    }
+    const result = await pool.query(
+      'UPDATE invoices SET due_date = $1 WHERE invoice_id = $2 RETURNING *',
+      [due_date, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Lỗi cập nhật hạn thanh toán hóa đơn.' });
   }
 });
 

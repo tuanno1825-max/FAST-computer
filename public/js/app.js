@@ -37,6 +37,28 @@ function getInvoiceStatusBadge(inv) {
   return STATUS_BADGES[inv.payment_status] || inv.payment_status;
 }
 
+function getInvoiceDueBadge(inv) {
+  if (!inv || !inv.due_date) return '';
+  if (!['GhiNo', 'ThanhToanMotPhan'].includes(inv.payment_status) || Number(inv.debt_amount) <= 0) return '';
+  const dueStr = String(inv.due_date).slice(0, 10);
+  const parts = dueStr.split('-');
+  if (parts.length !== 3) return '';
+  const due = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((due - today) / 86400000);
+  const dueLabel = `${parts[2]}/${parts[1]}/${parts[0]}`;
+
+  if (diffDays < 0) {
+    return `<div style="margin-top:4px;"><span class="badge badge-danger" title="Hạn thanh toán: ${dueLabel}">🔴 Quá hạn ${Math.abs(diffDays)} ngày</span></div>`;
+  }
+  if (diffDays <= 3) {
+    const soonText = diffDays === 0 ? 'Hạn hôm nay' : `Sắp đến hạn (${diffDays} ngày)`;
+    return `<div style="margin-top:4px;"><span class="badge badge-warning" title="Hạn thanh toán: ${dueLabel}">🟡 ${soonText}</span></div>`;
+  }
+  return `<div style="margin-top:4px; font-size:11px; color:#15803d;">🟢 Hạn TT: ${dueLabel} (còn ${diffDays} ngày)</div>`;
+}
+
 function getChannelBadge(inv) {
   if (inv.sales_channel === 'Online') {
     return '<span style="display:inline-block;margin-top:2px;font-size:11px;padding:1px 6px;border-radius:4px;background:#e0f2fe;color:#0369a1;font-weight:600;">🌐 Online</span>';
@@ -839,7 +861,7 @@ async function renderCustomersTab(q = '', hasDebt = false, group = '') {
         <td><code>${c.tax_code || '-'}</code></td>
         <td class="text-right" style="white-space:nowrap;">
           ${hasDebtNow ? `<strong style="color:#dc2626">${formatVND(c.debt_amount)}</strong>` : '0 ₫'}
-          <div style="font-size:11px; color:#64748b;">Hạn mức: ${formatVND(c.credit_limit)}</div>
+          <div style="font-size:11px; color:#64748b;">Hạn mức: ${formatVND(c.credit_limit)} ${Number(c.credit_limit) > 0 ? `• Hạn: ${Number(c.payment_term_days || 0)} ngày` : ''}</div>
         </td>
         <td class="text-right">
           <div class="action-btns">
@@ -869,6 +891,8 @@ function applyCustomerFilters() {
 
 function openCustomerModal(c = null) {
   const lockCredit = currentUser && currentUser.role === 'BanHang';
+  const initLimit = c ? Number(c.credit_limit || 0) : 0;
+  const initTerm = c ? Number(c.payment_term_days || 0) : 0;
   openModal(
     c ? 'Cập nhật Khách hàng' : 'Thêm Khách hàng mới',
     `
@@ -903,14 +927,31 @@ function openCustomerModal(c = null) {
           <input type="text" id="fCustTax" class="form-control" placeholder="VD: 0109988776" value="${c ? c.tax_code || '' : ''}" />
         </div>
         <div class="form-group">
-          <label>Hạn mức công nợ tối đa (VNĐ)</label>
-          <input type="number" min="0" id="fCustLimit" class="form-control" value="${c ? c.credit_limit : 0}" ${lockCredit ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
-          ${lockCredit ? '<small style="color:#64748b; display:block; margin-top:4px;">Chỉ Quản lý / Kế toán được duyệt hạn mức công nợ.</small>' : ''}
+          <label>Địa chỉ</label>
+          <input type="text" id="fCustAddr" class="form-control" value="${c ? c.address || '' : ''}" />
         </div>
       </div>
-      <div class="form-group">
-        <label>Địa chỉ</label>
-        <input type="text" id="fCustAddr" class="form-control" value="${c ? c.address || '' : ''}" />
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>Hạn mức công nợ tối đa (VNĐ)</label>
+          <input type="number" min="0" id="fCustLimit" class="form-control" value="${initLimit}" oninput="syncCustomerCreditTermState()" ${lockCredit ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
+          ${lockCredit ? '<small style="color:#64748b; display:block; margin-top:4px;">Chỉ Admin / Kế toán được duyệt hạn mức công nợ.</small>' : ''}
+        </div>
+        <div class="form-group">
+          <label>Thời hạn thanh toán (Số ngày được nợ)</label>
+          <input type="number" min="0" id="fCustTermDays" class="form-control" value="${initLimit > 0 ? initTerm : 0}" ${lockCredit || initLimit <= 0 ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
+          ${
+            lockCredit
+              ? '<small style="color:#64748b; display:block; margin-top:4px;">Chỉ Admin / Kế toán được cấp thời hạn thanh toán.</small>'
+              : `<div id="fCustTermPresets" style="margin-top:5px; display:${initLimit > 0 ? 'flex' : 'none'}; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <span style="font-size:11px; color:#64748b;">Chọn nhanh:</span>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="document.getElementById('fCustTermDays').value=7">7 ngày</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="document.getElementById('fCustTermDays').value=15">15 ngày</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="document.getElementById('fCustTermDays').value=30">30 ngày</button>
+                 </div>
+                 <small id="fCustTermHint" style="color:#64748b; display:block; margin-top:4px;">${initLimit > 0 ? 'Bắt buộc > 0 ngày khi đã cấp hạn mức nợ.' : 'Nhập Hạn mức > 0 để cấp thời hạn thanh toán.'}</small>`
+          }
+        </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
@@ -920,16 +961,46 @@ function openCustomerModal(c = null) {
   );
 }
 
+function syncCustomerCreditTermState() {
+  const limitEl = document.getElementById('fCustLimit');
+  const termEl = document.getElementById('fCustTermDays');
+  const presetsEl = document.getElementById('fCustTermPresets');
+  const hintEl = document.getElementById('fCustTermHint');
+  if (!limitEl || !termEl) return;
+  const limit = Number(limitEl.value || 0);
+  if (limit <= 0) {
+    termEl.value = 0;
+    termEl.disabled = true;
+    termEl.style.background = '#f1f5f9';
+    termEl.style.cursor = 'not-allowed';
+    if (presetsEl) presetsEl.style.display = 'none';
+    if (hintEl) hintEl.textContent = 'Nhập Hạn mức > 0 để cấp thời hạn thanh toán.';
+  } else {
+    termEl.disabled = false;
+    termEl.style.background = '#ffffff';
+    termEl.style.cursor = 'text';
+    if (presetsEl) presetsEl.style.display = 'flex';
+    if (hintEl) hintEl.textContent = 'Bắt buộc > 0 ngày khi đã cấp hạn mức nợ.';
+  }
+}
+
 async function saveCustomer(e, id) {
   e.preventDefault();
   try {
+    const limitVal = Number(document.getElementById('fCustLimit').value || 0);
+    const termVal = Math.floor(Number(document.getElementById('fCustTermDays')?.value || 0));
+    const isBanHang = currentUser && currentUser.role === 'BanHang';
+    if (!isBanHang && limitVal > 0 && termVal <= 0) {
+      return showToast('Khi cấp hạn mức công nợ > 0, bắt buộc phải nhập thời hạn thanh toán (> 0 ngày).', 'error');
+    }
     const body = {
       customer_name: document.getElementById('fCustName').value,
       customer_group: document.getElementById('fCustGroup').value,
       phone: document.getElementById('fCustPhone').value,
       email: document.getElementById('fCustEmail').value,
       tax_code: document.getElementById('fCustTax').value,
-      credit_limit: document.getElementById('fCustLimit').value,
+      credit_limit: limitVal,
+      payment_term_days: limitVal > 0 ? termVal : 0,
       address: document.getElementById('fCustAddr').value,
     };
     if (id) await apiFetch(`/api/customers/${id}`, { method: 'PUT', body: JSON.stringify(body) });
@@ -951,7 +1022,7 @@ async function viewCustomerHistory(id) {
       `
       <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:14px;">
         <div><strong>SĐT:</strong> ${c.phone} | <strong>MST:</strong> ${c.tax_code || '-'}</div>
-        <div><strong>Nợ hiện tại:</strong> <span style="color:#dc2626; font-weight:700;">${formatVND(c.debt_amount)}</span> / Hạn mức: ${formatVND(c.credit_limit)}</div>
+        <div><strong>Nợ hiện tại:</strong> <span style="color:#dc2626; font-weight:700;">${formatVND(c.debt_amount)}</span> / Hạn mức: ${formatVND(c.credit_limit)} ${Number(c.credit_limit) > 0 ? `(${Number(c.payment_term_days || 0)} ngày)` : ''}</div>
       </div>
       <h4 style="margin-bottom:8px;">🧾 Danh sách Hóa đơn đã lập</h4>
       <div class="table-wrap" style="margin-bottom:16px;">
@@ -970,7 +1041,7 @@ async function viewCustomerHistory(id) {
                     <td class="text-right">${formatVND(i.total_amount)}</td>
                     <td class="text-right">${formatVND(i.paid_amount)}</td>
                     <td class="text-right" style="color:${isRealDebt ? '#dc2626' : '#0f172a'};">${isOnlinePendingInvoice(i) ? '0 ₫' : formatVND(i.debt_amount)}</td>
-                    <td>${getInvoiceStatusBadge(i)}</td>
+                    <td>${getInvoiceStatusBadge(i)}${getInvoiceDueBadge(i)}</td>
                   </tr>`;
                       }
                     )
@@ -2225,6 +2296,7 @@ async function renderSalesTab(q = '', from = '', to = '', status = '', channel =
             <option value="" ${status === '' ? 'selected' : ''}>Tất cả trạng thái</option>
             <option value="pending" ${status === 'pending' ? 'selected' : ''}>Đơn Online đang xử lý</option>
             <option value="debt" ${status === 'debt' ? 'selected' : ''}>Còn nợ (TK 131)</option>
+            <option value="overdue" ${status === 'overdue' ? 'selected' : ''}>🔴 Quá hạn thanh toán</option>
             <option value="paid" ${status === 'paid' ? 'selected' : ''}>Đã thanh toán (Hoàn tất)</option>
             <option value="pending_return" ${status === 'pending_return' ? 'selected' : ''}>Chờ đổi trả</option>
             <option value="cancelled" ${status === 'cancelled' ? 'selected' : ''}>Đã hủy & Đổi trả</option>
@@ -2337,7 +2409,7 @@ async function renderSalesTab(q = '', from = '', to = '', status = '', channel =
         <td class="text-right" style="${strike}"><strong>${formatVND(i.total_amount)}</strong></td>
         <td class="text-right" style="${strike}">${formatVND(i.paid_amount)}</td>
         <td class="text-right">${debtCell}</td>
-        <td>${getInvoiceStatusBadge(i)}</td>
+        <td>${getInvoiceStatusBadge(i)}${getInvoiceDueBadge(i)}</td>
         <td class="text-right" style="white-space:nowrap;">
           ${actionBtns}
           ${i.payment_status === 'ChoTraHang' && canConfirmWh ? `<button class="btn btn-warning btn-sm" onclick="openConfirmReturnModal(${i.invoice_id})">📦 Kho nhận trả</button> ` : ''}
@@ -2359,6 +2431,39 @@ function applySalesFilter() {
     document.getElementById('invStatus').value,
     document.getElementById('invChannel') ? document.getElementById('invChannel').value : ''
   );
+}
+
+function openExtendDueDateModal(invoiceId, invoiceNo, currentDueDate) {
+  openModal(
+    `Gia hạn thanh toán — ${invoiceNo}`,
+    `
+    <form onsubmit="saveExtendDueDate(event, ${invoiceId})">
+      <div class="form-group">
+        <label>Ngày hạn thanh toán mới *</label>
+        <input type="date" id="fExtendDueDate" class="form-control" value="${currentDueDate || ''}" required />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu hạn mới</button>
+      </div>
+    </form>`
+  );
+}
+
+async function saveExtendDueDate(e, invoiceId) {
+  e.preventDefault();
+  try {
+    const due_date = document.getElementById('fExtendDueDate').value;
+    await apiFetch(`/api/invoices/${invoiceId}/due-date`, {
+      method: 'PUT',
+      body: JSON.stringify({ due_date }),
+    });
+    closeModal();
+    showToast('Đã cập nhật hạn thanh toán hóa đơn.');
+    renderSalesTab();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function viewInvoiceDetail(id) {
@@ -2399,6 +2504,7 @@ async function viewInvoiceDetail(id) {
           <p><strong>Kênh bán:</strong> ${getChannelBadge(i)} | <strong>Khách hàng:</strong> ${i.customer_name} (${i.customer_phone})</p>
           <p><strong>Ngày lập:</strong> ${formatDate(i.invoice_date)} | <strong>Người lập:</strong> ${i.staff_name}</p>
           <p><strong>Thanh toán:</strong> ${methodLabel} | ${getInvoiceStatusBadge(i)}</p>
+          ${getInvoiceDueBadge(i) ? `<div style="margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">${getInvoiceDueBadge(i)} ${canRefundAcc ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="openExtendDueDateModal(${i.invoice_id}, '${i.invoice_no}', '${i.due_date ? String(i.due_date).slice(0, 10) : ''}')">📅 Gia hạn TT</button>` : ''}</div>` : ''}
         </div>
       </div>
       ${i.notes ? `<p style="margin-top:6px; color:#475569;"><strong>Ghi chú:</strong> ${i.notes}</p>` : ''}
@@ -3208,7 +3314,9 @@ function checkInvoiceWalkinRule() {
       infoEl.style.color = '#64748b';
     } else {
       const remain = Math.max(0, limit - currentDebt);
-      infoEl.innerHTML = `✅ Hạn mức nợ: <strong>${formatVND(limit)}</strong> | Đang nợ: <strong>${formatVND(currentDebt)}</strong> | Còn được nợ: <strong style="color:#16a34a;">${formatVND(remain)}</strong>`;
+      const custObj = !isNew ? cachedCustomers.find((c) => Number(c.customer_id) === Number(custEl.value)) : null;
+      const termDays = custObj ? Number(custObj.payment_term_days || 0) : 0;
+      infoEl.innerHTML = `✅ Hạn mức nợ: <strong>${formatVND(limit)}</strong> | Đang nợ: <strong>${formatVND(currentDebt)}</strong> | Còn được nợ: <strong style="color:#16a34a;">${formatVND(remain)}</strong>${termDays > 0 ? ` | Thời hạn TT: <strong>${termDays} ngày</strong>` : ''}`;
       infoEl.style.color = '#0f172a';
     }
   }

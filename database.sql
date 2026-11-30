@@ -62,8 +62,9 @@ CREATE TABLE customers (
     email          VARCHAR(120),
     customer_group VARCHAR(30) NOT NULL DEFAULT 'KhachLe' CHECK (customer_group IN ('KhachLe', 'PhongNet', 'DoanhNghiep')),
     address        VARCHAR(255),
-    credit_limit   NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),
-    debt_amount    NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (debt_amount >= 0),
+    credit_limit      NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),
+    payment_term_days INT NOT NULL DEFAULT 0 CHECK (payment_term_days >= 0),
+    debt_amount       NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (debt_amount >= 0),
     created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -136,6 +137,7 @@ CREATE TABLE invoices (
     user_id        INT NOT NULL,
     sales_channel  VARCHAR(20) NOT NULL DEFAULT 'TaiQuay' CHECK (sales_channel IN ('TaiQuay', 'Online')),
     invoice_date   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    due_date       DATE,
     subtotal       NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
     vat_amount     NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
     total_amount   NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (total_amount >= 0),

@@ -523,6 +523,36 @@ async function ensureSchemaMigrations() {
       ALTER COLUMN credit_limit SET DEFAULT 0
     `);
     await pool.query(`
+      ALTER TABLE customers
+      ADD COLUMN IF NOT EXISTS payment_term_days INT NOT NULL DEFAULT 0
+    `);
+    await pool.query(`
+      ALTER TABLE invoices
+      ADD COLUMN IF NOT EXISTS due_date DATE
+    `);
+    await pool.query(`
+      UPDATE customers
+      SET payment_term_days = CASE
+        WHEN customer_group = 'DoanhNghiep' THEN 30
+        WHEN customer_group = 'PhongNet' THEN 15
+        ELSE 7
+      END
+      WHERE customer_id <> 1
+        AND (credit_limit > 0 OR debt_amount > 0)
+        AND COALESCE(payment_term_days, 0) <= 0
+    `);
+    await pool.query(`
+      UPDATE invoices i
+      SET due_date = (
+        DATE(i.invoice_date) + (GREATEST(COALESCE(c.payment_term_days, 0), 7) || ' days')::INTERVAL
+      )::DATE
+      FROM customers c
+      WHERE i.customer_id = c.customer_id
+        AND i.debt_amount > 0
+        AND i.payment_status IN ('GhiNo', 'ThanhToanMotPhan')
+        AND i.due_date IS NULL
+    `);
+    await pool.query(`
       ALTER TABLE invoices
       ADD COLUMN IF NOT EXISTS sales_channel VARCHAR(20) NOT NULL DEFAULT 'TaiQuay'
     `);

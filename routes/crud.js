@@ -301,7 +301,7 @@ router.get('/customers', requireAuth, async (req, res) => {
 
 router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
   try {
-    const { customer_name, phone, tax_code, email, customer_group, address, credit_limit } = req.body;
+    const { customer_name, phone, tax_code, email, customer_group, address, credit_limit, payment_term_days } = req.body;
     if (!customer_name || !customer_name.trim() || !phone || !phone.trim()) {
       return res.status(400).json({ error: 'Tên khách hàng và Số điện thoại là bắt buộc.' });
     }
@@ -315,11 +315,20 @@ router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
       return res.status(400).json({ error: 'Hạn mức công nợ không được âm.' });
     }
 
-    const effectiveCreditLimit = req.session.user.role === 'BanHang' ? 0 : Number(credit_limit || 0);
+    const isBanHang = req.session.user.role === 'BanHang';
+    const effectiveCreditLimit = isBanHang ? 0 : Number(credit_limit || 0);
+    let effectiveTermDays = isBanHang ? 0 : Math.floor(Number(payment_term_days || 0));
+
+    if (!isBanHang && effectiveCreditLimit > 0 && effectiveTermDays <= 0) {
+      return res.status(400).json({ error: 'Khi cấp hạn mức công nợ > 0, bắt buộc phải cấp thời hạn thanh toán (> 0 ngày).' });
+    }
+    if (effectiveCreditLimit === 0) {
+      effectiveTermDays = 0;
+    }
 
     const result = await pool.query(
-      `INSERT INTO customers (customer_name, phone, tax_code, email, customer_group, address, credit_limit)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO customers (customer_name, phone, tax_code, email, customer_group, address, credit_limit, payment_term_days)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
       [
         customer_name.trim(),
         phone.trim(),
@@ -328,6 +337,7 @@ router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
         customer_group || 'KhachLe',
         (address || '').trim(),
         effectiveCreditLimit,
+        effectiveTermDays,
       ]
     );
     res.status(201).json(result.rows[0]);
@@ -339,7 +349,7 @@ router.post('/customers', requireRole('Admin', 'KeToan', 'BanHang'), async (req,
 
 router.put('/customers/:id', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
   try {
-    const { customer_name, phone, tax_code, email, customer_group, address, credit_limit } = req.body;
+    const { customer_name, phone, tax_code, email, customer_group, address, credit_limit, payment_term_days } = req.body;
     if (!customer_name || !customer_name.trim() || !phone || !phone.trim()) {
       return res.status(400).json({ error: 'Tên khách hàng và Số điện thoại là bắt buộc.' });
     }
@@ -355,6 +365,14 @@ router.put('/customers/:id', requireRole('Admin', 'KeToan', 'BanHang'), async (r
     }
 
     const effectiveCreditLimit = Number(req.params.id) === 1 ? 0 : Number(credit_limit || 0);
+    let effectiveTermDays = Number(req.params.id) === 1 ? 0 : Math.floor(Number(payment_term_days || 0));
+    if (!isBanHang && effectiveCreditLimit > 0 && effectiveTermDays <= 0) {
+      return res.status(400).json({ error: 'Khi cấp hạn mức công nợ > 0, bắt buộc phải cấp thời hạn thanh toán (> 0 ngày).' });
+    }
+    if (effectiveCreditLimit === 0) {
+      effectiveTermDays = 0;
+    }
+
     const result = isBanHang
       ? await pool.query(
           `UPDATE customers
@@ -372,8 +390,8 @@ router.put('/customers/:id', requireRole('Admin', 'KeToan', 'BanHang'), async (r
         )
       : await pool.query(
           `UPDATE customers
-           SET customer_name = $1, phone = $2, tax_code = $3, email = $4, customer_group = $5, address = $6, credit_limit = $7
-           WHERE customer_id = $8 RETURNING *`,
+           SET customer_name = $1, phone = $2, tax_code = $3, email = $4, customer_group = $5, address = $6, credit_limit = $7, payment_term_days = $8
+           WHERE customer_id = $9 RETURNING *`,
           [
             customer_name.trim(),
             phone.trim(),
@@ -382,6 +400,7 @@ router.put('/customers/:id', requireRole('Admin', 'KeToan', 'BanHang'), async (r
             customer_group || 'KhachLe',
             (address || '').trim(),
             effectiveCreditLimit,
+            effectiveTermDays,
             req.params.id,
           ]
         );
@@ -421,7 +440,7 @@ router.get('/customers/:id/history', requireAuth, async (req, res) => {
     if (custRes.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy khách hàng.' });
 
     const invoicesRes = await pool.query(
-      `SELECT i.invoice_id, i.invoice_no, i.invoice_date, i.total_amount, i.paid_amount, i.debt_amount, i.payment_status
+      `SELECT i.invoice_id, i.invoice_no, i.invoice_date, i.due_date, i.total_amount, i.paid_amount, i.debt_amount, i.payment_status
        FROM invoices i
        WHERE i.customer_id = $1
        ORDER BY i.invoice_date DESC`,
