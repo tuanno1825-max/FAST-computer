@@ -4249,8 +4249,6 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
             docRef = '<span class="badge" style="background:#dcfce7;color:#166534;">🏛️ Góp vốn (TK 411)</span>';
           } else if (r.voucher_category === 'RutVon') {
             docRef = '<span class="badge" style="background:#fee2e2;color:#991b1b;">🏛️ Rút vốn (TK 411)</span>';
-          } else if (r.voucher_category === 'RutLai') {
-            docRef = '<span class="badge" style="background:#fef3c7;color:#92400e;">💵 Rút lợi nhuận</span>';
           } else if (r.voucher_category === 'ChuyenQuy' || /chuyển quỹ nội bộ/i.test(r.notes || '')) {
             docRef = '<span class="badge" style="background:#ede9fe;color:#6d28d9;">🔁 Chuyển quỹ nội bộ</span>';
           } else if (/công nợ|thu nợ/i.test(r.notes || '') && r.payment_type === 'Thu') {
@@ -4354,7 +4352,7 @@ function openCapitalViewModal() {
     </div>
 
     <div style="font-size:12px; color:#64748b; line-height:1.5;">
-      * Vốn ban đầu là số liệu lịch sử cố định không cho sửa tay. Khi Admin lập <strong>Phiếu Thu (Góp vốn)</strong> hoặc <strong>Phiếu Chi (Rút vốn)</strong>, số dư Vốn chủ sở hữu (TK 411) và Tiền quỹ (TK 111/112) sẽ tự động cập nhật đồng bộ. (Rút lợi nhuận chỉ giảm tiền quỹ, không trừ vào vốn góp).
+      * Vốn ban đầu là số liệu lịch sử cố định không cho sửa tay. Khi Admin lập <strong>Phiếu Thu (Góp vốn)</strong> hoặc <strong>Phiếu Chi (Rút vốn)</strong>, số dư Vốn chủ sở hữu (TK 411) và Tiền quỹ (TK 111/112) sẽ tự động cập nhật đồng bộ.
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-primary" onclick="closeModal()">Đóng</button>
@@ -4433,7 +4431,6 @@ function getPaymentVoucherCatOptions(type) {
   return `
     <option value="ThuChiKhac">Chi vận hành / Chi phí khác (Điện, mặt bằng, lương...)</option>
     ${isAdmin ? '<option value="RutVon">🏛️ Rút bớt vốn chủ sở hữu (Giảm TK 411)</option>' : ''}
-    ${isAdmin ? '<option value="RutLai">💵 Rút lợi nhuận / Chia lãi (Chỉ giảm Quỹ)</option>' : ''}
   `;
 }
 

@@ -154,10 +154,10 @@ router.post('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
     }
     const method = ['TienMat', 'ChuyenKhoan', 'QuetThe'].includes(payment_method) ? payment_method : 'TienMat';
 
-    const allowedCats = payment_type === 'Thu' ? ['ThuChiKhac', 'GopVon'] : ['ThuChiKhac', 'RutVon', 'RutLai'];
+    const allowedCats = payment_type === 'Thu' ? ['ThuChiKhac', 'GopVon'] : ['ThuChiKhac', 'RutVon'];
     const category = allowedCats.includes(voucher_category) ? voucher_category : 'ThuChiKhac';
     if (category !== 'ThuChiKhac' && req.session.user.role !== 'Admin') {
-      return res.status(403).json({ error: 'Chỉ Quản lý (Admin) mới có quyền lập chứng từ Góp vốn / Rút vốn / Rút lãi.' });
+      return res.status(403).json({ error: 'Chỉ Quản lý (Admin) mới có quyền lập chứng từ Góp vốn / Rút vốn.' });
     }
 
     await client.query('BEGIN');
