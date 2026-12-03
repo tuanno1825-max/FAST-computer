@@ -1853,7 +1853,7 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
                   <td><strong>${it.product_name}</strong></td>
                   <td class="text-right"><strong>${it.quantity}</strong> ${it.unit}</td>
                   <td>
-                    <input type="number" min="0" max="${it.quantity}" value="${it.quantity}" class="form-control wh-recv-qty" data-detail-id="${it.detail_id}" data-pid="${it.product_id}" style="width:85px;" required />
+                    <input type="number" min="0" max="${it.quantity}" value="${it.quantity}" class="form-control wh-recv-qty" data-detail-id="${it.pur_detail_id}" data-pid="${it.product_id}" style="width:85px;" required />
                   </td>
                   <td>
                     ${existingSns.length ? `<div style="font-size:11px; color:#059669; margin-bottom:4px;">Đã có ${existingSns.length} S/N: ${existingSns.join(', ')}</div>` : ''}
@@ -1885,7 +1885,7 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
 async function submitConfirmWarehouse(e, id, fromInventory = false) {
   e.preventDefault();
   const received_items = [...document.querySelectorAll('.wh-recv-qty')].map((inp) => ({
-    detail_id: Number(inp.getAttribute('data-detail-id')),
+    pur_detail_id: Number(inp.getAttribute('data-detail-id')),
     received_qty: Number(inp.value),
   }));
   const shelf_assignments = [...document.querySelectorAll('.wh-assign-shelf')].map((sel) => ({

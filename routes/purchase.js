@@ -326,15 +326,15 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     }
 
     const details = await client.query(
-      'SELECT detail_id, product_id, quantity, import_price FROM purchase_details WHERE receipt_id = $1 ORDER BY detail_id ASC',
+      'SELECT pur_detail_id, product_id, quantity, import_price FROM purchase_details WHERE receipt_id = $1 ORDER BY pur_detail_id ASC',
       [rec.receipt_id]
     );
 
     const recvMap = new Map();
     if (Array.isArray(req.body?.received_items)) {
       for (const ri of req.body.received_items) {
-        if (ri && ri.detail_id !== undefined) {
-          recvMap.set(Number(ri.detail_id), Number(ri.received_qty));
+        if (ri && ri.pur_detail_id !== undefined) {
+          recvMap.set(Number(ri.pur_detail_id), Number(ri.received_qty));
         }
       }
     }
@@ -347,7 +347,7 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     for (const d of details.rows) {
       const orderedQty = Number(d.quantity);
       const price = Number(d.import_price);
-      const recvQty = recvMap.has(Number(d.detail_id)) ? recvMap.get(Number(d.detail_id)) : orderedQty;
+      const recvQty = recvMap.has(Number(d.pur_detail_id)) ? recvMap.get(Number(d.pur_detail_id)) : orderedQty;
       if (!Number.isInteger(recvQty) || recvQty < 0 || recvQty > orderedQty) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: `Số lượng thực nhận không hợp lệ (phải từ 0 đến ${orderedQty}).` });
@@ -364,10 +364,12 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     }
 
     for (const d of processedDetails) {
-      if (d.recvQty !== d.orderedQty) {
+      if (d.recvQty === 0) {
+        await client.query('DELETE FROM purchase_details WHERE pur_detail_id = $1', [d.pur_detail_id]);
+      } else if (d.recvQty !== d.orderedQty) {
         await client.query(
-          'UPDATE purchase_details SET quantity = $1, line_total = $2 WHERE detail_id = $3',
-          [d.recvQty, d.recvQty * d.price, d.detail_id]
+          'UPDATE purchase_details SET quantity = $1, line_total = $2 WHERE pur_detail_id = $3',
+          [d.recvQty, d.recvQty * d.price, d.pur_detail_id]
         );
       }
     }
