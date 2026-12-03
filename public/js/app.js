@@ -1853,7 +1853,7 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
                   <td><strong>${it.product_name}</strong></td>
                   <td class="text-right"><strong>${it.quantity}</strong> ${it.unit}</td>
                   <td>
-                    <input type="number" min="0" max="${it.quantity}" value="${it.quantity}" class="form-control wh-recv-qty" data-detail-id="${it.pur_detail_id}" data-pid="${it.product_id}" style="width:85px;" required />
+                    <input type="number" min="0" max="${it.quantity}" value="${it.quantity}" class="form-control wh-recv-qty" data-detail-id="${it.pur_detail_id}" data-pid="${it.product_id}" data-ordered="${it.quantity}" oninput="toggleWhDefectReasonBox()" style="width:85px;" required />
                   </td>
                   <td>
                     ${existingSns.length ? `<div style="font-size:11px; color:#059669; margin-bottom:4px;">Đã có ${existingSns.length} S/N: ${existingSns.join(', ')}</div>` : ''}
@@ -1870,6 +1870,10 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
             </tbody>
           </table>
         </div>
+        <div id="whDefectReasonWrap" class="form-group" style="display:none; margin-top:12px; background:#fffbeb; border:1px solid #fcd34d; padding:10px 12px; border-radius:8px;">
+          <label style="color:#b45309;">⚠️ Lý do chênh lệch / hàng lỗi (bắt buộc khi SL thực nhận &lt; SL đặt) *</label>
+          <input type="text" id="whDefectReason" class="form-control" placeholder="VD: 3 chiếc lỗi nguồn / móp hộp, đã trả lại người giao hàng NCC..." />
+        </div>
         <div class="modal-footer" style="margin-top:14px;">
           <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
           <button type="submit" class="btn btn-success">✅ Xác nhận đã kiểm & Đưa hàng lên kệ</button>
@@ -1882,12 +1886,27 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
   }
 }
 
+function toggleWhDefectReasonBox() {
+  const wrap = document.getElementById('whDefectReasonWrap');
+  const inp = document.getElementById('whDefectReason');
+  if (!wrap || !inp) return;
+  const hasShortage = [...document.querySelectorAll('.wh-recv-qty')].some((el) => {
+    const ordered = Number(el.getAttribute('data-ordered') || 0);
+    const recv = Number(el.value || 0);
+    return recv < ordered;
+  });
+  wrap.style.display = hasShortage ? 'block' : 'none';
+  inp.required = hasShortage;
+  if (!hasShortage) inp.value = '';
+}
+
 async function submitConfirmWarehouse(e, id, fromInventory = false) {
   e.preventDefault();
   const received_items = [...document.querySelectorAll('.wh-recv-qty')].map((inp) => ({
     pur_detail_id: Number(inp.getAttribute('data-detail-id')),
     received_qty: Number(inp.value),
   }));
+  const defect_reason = (document.getElementById('whDefectReason')?.value || '').trim();
   const shelf_assignments = [...document.querySelectorAll('.wh-assign-shelf')].map((sel) => ({
     product_id: Number(sel.getAttribute('data-pid')),
     shelf_location: sel.value,
@@ -1901,7 +1920,7 @@ async function submitConfirmWarehouse(e, id, fromInventory = false) {
   try {
     const res = await apiFetch(`/api/purchases/${id}/confirm-warehouse`, {
       method: 'POST',
-      body: JSON.stringify({ received_items, shelf_assignments, serial_assignments }),
+      body: JSON.stringify({ received_items, defect_reason, shelf_assignments, serial_assignments }),
     });
     closeModal();
     showToast(res.message);

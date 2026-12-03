@@ -420,11 +420,16 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     }
 
     const defectCount = totalOrdered - totalReceived;
+    const defectReason = (req.body?.defect_reason || '').trim();
+    if (defectCount > 0 && !defectReason) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Vui lòng nhập lý do chênh lệch / hàng lỗi khi số lượng thực nhận ít hơn số lượng đặt.' });
+    }
     const oldPaid = Number(rec.paid_amount || 0);
     let finalPaid = oldPaid;
     let extraNote = '';
     if (defectCount > 0) {
-      extraNote = `[Kiểm kho thực nhận ${totalReceived}/${totalOrdered} SP, trừ ${defectCount} SP lỗi/thiếu]`;
+      extraNote = `[Kiểm kho thực nhận ${totalReceived}/${totalOrdered} SP, trừ ${defectCount} SP lỗi/thiếu — Lý do: ${defectReason}]`;
     }
 
     if (actualTotal > oldPaid) {
