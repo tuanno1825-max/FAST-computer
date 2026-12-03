@@ -1699,19 +1699,22 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
     ? rows
         .map((r) => {
           const isPendingApproval = r.warehouse_status === 'ChoDuyet';
+          const isConfirmedWh = r.warehouse_status === 'DaNhapKho';
           const debt = Number(r.total_amount) - Number(r.paid_amount);
           const payBadge = isPendingApproval
             ? '<span class="badge badge-secondary" style="background:#f1f5f9;color:#475569;">Chưa duyệt chi</span>'
-            : debt <= 0
-              ? '<span class="badge badge-success">Đã thanh toán</span>'
-              : Number(r.paid_amount) === 0
-                ? '<span class="badge badge-danger">Ghi nợ NCC</span>'
-                : '<span class="badge badge-warning">Thanh toán 1 phần</span>';
+            : !isConfirmedWh && Number(r.paid_amount) === 0
+              ? '<span class="badge badge-secondary" style="background:#f1f5f9;color:#475569;">Chờ kiểm kho mới TT</span>'
+              : debt <= 0
+                ? '<span class="badge badge-success">Đã thanh toán</span>'
+                : Number(r.paid_amount) === 0
+                  ? '<span class="badge badge-danger">Ghi nợ NCC</span>'
+                  : '<span class="badge badge-warning">Thanh toán 1 phần</span>';
           const whBadge =
-            r.warehouse_status === 'DaNhapKho'
+            isConfirmedWh
               ? '<span class="badge badge-success">Đã nhập kho</span>'
               : r.warehouse_status === 'ChoNhapKho'
-                ? '<span class="badge badge-warning">Chờ nhập kho</span>'
+                ? '<span class="badge badge-warning">Chờ kiểm kho</span>'
                 : '<span class="badge badge-warning" style="background:#dbeafe;color:#1d4ed8;">📝 Chờ Kế toán duyệt</span>';
 
           const safeSupName = (r.supplier_name || '').replace(/'/g, "\\'");
@@ -1728,8 +1731,8 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
         <td class="text-right" style="white-space:nowrap;"><strong>${formatVND(r.total_amount)}</strong></td>
         <td class="text-right" style="white-space:nowrap;">
           <div>Đã trả: ${formatVND(r.paid_amount)}</div>
-          <div style="font-size:12px; color:${!isPendingApproval && debt > 0 ? '#dc2626' : '#64748b'}; font-weight:${!isPendingApproval && debt > 0 ? '700' : '400'};">
-            ${isPendingApproval ? 'Chờ duyệt' : `Còn nợ: ${formatVND(debt)}`}
+          <div style="font-size:12px; color:${isConfirmedWh && debt > 0 ? '#dc2626' : '#64748b'}; font-weight:${isConfirmedWh && debt > 0 ? '700' : '400'};">
+            ${isPendingApproval ? 'Chờ duyệt' : !isConfirmedWh && debt > 0 ? 'Chờ kiểm kho' : `Còn nợ: ${formatVND(debt)}`}
           </div>
         </td>
         <td>
@@ -1743,7 +1746,7 @@ async function renderPurchaseTab(q = '', fromDate = '', toDate = '', unpaidOnly 
             ${isPendingApproval && canPay ? `<button class="btn btn-primary btn-sm" onclick="openApprovePurchaseModal(${r.receipt_id}, '${r.receipt_no}', '${safeSupName}', ${Number(r.total_amount)})">✔️ Duyệt đặt hàng</button>` : ''}
             ${isPendingApproval ? `<button class="btn btn-danger btn-sm" onclick="rejectPurchaseRequest(${r.receipt_id}, '${r.receipt_no}')">${canPay ? '✕ Từ chối' : '✕ Hủy yêu cầu'}</button>` : ''}
             ${canConfirmWh && r.warehouse_status === 'ChoNhapKho' ? `<button class="btn btn-success btn-sm" onclick="confirmWarehouseReceipt(${r.receipt_id})">✅ Duyệt kho</button>` : ''}
-            ${!isPendingApproval && canPay && debt > 0 ? `<button class="btn btn-warning btn-sm" onclick="openPayPurchaseReceiptModal(${r.receipt_id}, '${r.receipt_no}', '${safeSupName}', ${debt})">💸 Trả nợ</button>` : ''}
+            ${isConfirmedWh && canPay && debt > 0 ? `<button class="btn btn-warning btn-sm" onclick="openPayPurchaseReceiptModal(${r.receipt_id}, '${r.receipt_no}', '${safeSupName}', ${debt})">💸 Trả nợ</button>` : ''}
             <button class="btn btn-outline btn-sm" onclick="viewPurchaseDetail(${r.receipt_id})">Xem</button>
             <button class="btn btn-outline btn-sm" onclick="printPurchaseReceipt(${r.receipt_id})">🖨️ In</button>
           </div>
@@ -1771,21 +1774,7 @@ function openApprovePurchaseModal(receiptId, receiptNo, supplierName, totalAmoun
       <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:13px;">
         <div><strong>Nhà cung cấp:</strong> ${supplierName}</div>
         <div><strong>Tổng giá trị đề xuất:</strong> <strong style="color:#1d4ed8;">${formatVND(totalAmount)}</strong></div>
-        <div style="color:#475569; margin-top:4px; font-size:12px;">Sau khi duyệt, phiếu sẽ chuyển sang <strong>Chờ Thủ kho kiểm đếm & lên kệ</strong> và ghi nhận công nợ TK 331 (nếu chưa trả đủ).</div>
-      </div>
-      <div class="form-grid-2">
-        <div class="form-group">
-          <label>Số tiền thanh toán trước cho NCC (VNĐ)</label>
-          <input type="number" min="0" max="${totalAmount}" id="appPurPaid" class="form-control" value="0" />
-        </div>
-        <div class="form-group">
-          <label>Hình thức thanh toán</label>
-          <select id="appPurMethod" class="form-control">
-            <option value="ChuyenKhoan">🏦 Chuyển khoản</option>
-            <option value="TienMat">💵 Tiền mặt</option>
-            <option value="QuetThe">💳 Quẹt thẻ</option>
-          </select>
-        </div>
+        <div style="color:#475569; margin-top:4px; font-size:12px;">Sau khi duyệt đặt hàng, phiếu sẽ chuyển sang <strong>Chờ Thủ kho kiểm đếm thực nhận</strong>. Kế toán chỉ thanh toán cho NCC sau khi Thủ kho xác nhận nhập kho đúng số lượng đạt chuẩn.</div>
       </div>
       <div class="form-group">
         <label>Ghi chú duyệt đặt hàng</label>
@@ -1805,8 +1794,6 @@ async function submitApprovePurchase(e, receiptId) {
     const res = await apiFetch(`/api/purchases/${receiptId}/approve-request`, {
       method: 'POST',
       body: JSON.stringify({
-        paid_amount: Number(document.getElementById('appPurPaid').value || 0),
-        payment_method: document.getElementById('appPurMethod').value,
         notes: document.getElementById('appPurNotes').value,
       }),
     });
@@ -1838,7 +1825,7 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
       `
       <div style="background:#f8fafc; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:13px; border:1px solid #e2e8f0;">
         <div><strong>Nhà cung cấp:</strong> ${r.supplier_name} | <strong>Ngày lập:</strong> ${formatDate(r.receipt_date)}</div>
-        <div style="color:#b45309; margin-top:4px;">⏳ Vui lòng kiểm đếm thực tế số lượng linh kiện, nhập Serial (nếu có) và chọn vị trí kệ để xếp hàng lên kho:</div>
+        <div style="color:#b45309; margin-top:4px;">⏳ Vui lòng kiểm đếm thực tế số lượng đạt chuẩn (nếu có hàng lỗi/thiếu hãy giảm <strong>SL thực nhận</strong> — hệ thống tự trừ tiền hàng lỗi để Kế toán thanh toán đúng số hàng đạt chuẩn):</div>
       </div>
       <form onsubmit="submitConfirmWarehouse(event, ${id}, ${fromInventory})">
         <div class="table-wrap">
@@ -1847,7 +1834,8 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
               <tr>
                 <th>SKU</th>
                 <th>Tên linh kiện</th>
-                <th class="text-right">SL nhập</th>
+                <th class="text-right">SL đặt</th>
+                <th style="width:110px;">SL thực nhận</th>
                 <th>Serial nhập (S/N, nếu có)</th>
                 <th>Vị trí kệ xếp hàng</th>
               </tr>
@@ -1863,7 +1851,10 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
                 <tr>
                   <td><code>${it.sku}</code></td>
                   <td><strong>${it.product_name}</strong></td>
-                  <td class="text-right"><strong>+${it.quantity}</strong> ${it.unit}</td>
+                  <td class="text-right"><strong>${it.quantity}</strong> ${it.unit}</td>
+                  <td>
+                    <input type="number" min="0" max="${it.quantity}" value="${it.quantity}" class="form-control wh-recv-qty" data-detail-id="${it.detail_id}" data-pid="${it.product_id}" style="width:85px;" required />
+                  </td>
                   <td>
                     ${existingSns.length ? `<div style="font-size:11px; color:#059669; margin-bottom:4px;">Đã có ${existingSns.length} S/N: ${existingSns.join(', ')}</div>` : ''}
                     ${remainQty > 0 ? `<input type="text" class="form-control wh-assign-serials" data-pid="${it.product_id}" placeholder="Thêm tối đa ${remainQty} S/N cách dấu phẩy..." />` : '<span style="font-size:11px; color:#64748b;">Đã đủ S/N</span>'}
@@ -1893,6 +1884,10 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
 
 async function submitConfirmWarehouse(e, id, fromInventory = false) {
   e.preventDefault();
+  const received_items = [...document.querySelectorAll('.wh-recv-qty')].map((inp) => ({
+    detail_id: Number(inp.getAttribute('data-detail-id')),
+    received_qty: Number(inp.value),
+  }));
   const shelf_assignments = [...document.querySelectorAll('.wh-assign-shelf')].map((sel) => ({
     product_id: Number(sel.getAttribute('data-pid')),
     shelf_location: sel.value,
@@ -1906,7 +1901,7 @@ async function submitConfirmWarehouse(e, id, fromInventory = false) {
   try {
     const res = await apiFetch(`/api/purchases/${id}/confirm-warehouse`, {
       method: 'POST',
-      body: JSON.stringify({ shelf_assignments, serial_assignments }),
+      body: JSON.stringify({ received_items, shelf_assignments, serial_assignments }),
     });
     closeModal();
     showToast(res.message);
@@ -2129,25 +2124,15 @@ async function openCreatePurchaseModal(preselectProductId = null) {
           <input type="text" id="purVatNo" class="form-control" placeholder="VD: VS-001290, SY-008842..." />
         </div>
       </div>
-      <div class="form-grid-2">
-        <div class="form-group">
-          <label>Quy trình nhập kho</label>
-          <select id="purWhStatus" class="form-control" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''}>
-            ${
-              isThuKho
-                ? '<option value="ChoDuyet" selected>📝 Gửi yêu cầu nhập hàng (Chờ Kế toán / Admin duyệt)</option>'
-                : `<option value="ChoNhapKho" selected>Chờ Thủ kho kiểm đếm & Lên kệ (Chưa cộng tồn)</option>
-                   <option value="DaNhapKho">Đã kiểm đếm & Nhập kho ngay (Cộng tồn)</option>`
-            }
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Hình thức thanh toán</label>
-          <select id="purMethod" class="form-control" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''}>
-            <option value="ChuyenKhoan">Chuyển khoản</option>
-            <option value="TienMat">Tiền mặt</option>
-          </select>
-        </div>
+      <div class="form-group">
+        <label>Quy trình nhập kho</label>
+        <select id="purWhStatus" class="form-control" disabled style="background:#f1f5f9; cursor:not-allowed;">
+          ${
+            isThuKho
+              ? '<option value="ChoDuyet" selected>📝 Gửi yêu cầu nhập hàng (Chờ Kế toán / Admin duyệt)</option>'
+              : '<option value="ChoNhapKho" selected>⏳ Chờ Thủ kho kiểm đếm thực nhận & Lên kệ (Sau kiểm kho mới thanh toán)</option>'
+          }
+        </select>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 8px;">
@@ -2171,17 +2156,13 @@ async function openCreatePurchaseModal(preselectProductId = null) {
       </div>
 
       <div class="summary-box">
-        <div class="summary-row total"><span>Tổng tiền phiếu nhập:</span><span id="purGrandTotal">0 ₫</span></div>
-        <div class="form-grid-2" style="margin-top:10px;">
-          <div class="form-group" style="margin-bottom:0;">
-            <label>Số tiền đã thanh toán NCC (VNĐ)</label>
-            <input type="number" min="0" id="purPaid" class="form-control" value="0" ${isThuKho ? 'disabled style="background:#f1f5f9; cursor:not-allowed;"' : ''} />
-            ${isThuKho ? '<small style="color:#64748b; display:block; margin-top:4px;">Thủ kho không được chi tiền; Kế toán sẽ duyệt thanh toán ở bước tiếp theo.</small>' : ''}
-          </div>
-          <div class="form-group" style="margin-bottom:0;">
-            <label>Ghi chú</label>
-            <input type="text" id="purNotes" class="form-control" placeholder="${isThuKho ? 'VD: Đề xuất nhập thêm hàng sắp hết tồn...' : 'VD: Nhập lô hàng tháng 11...'}" />
-          </div>
+        <div class="summary-row total"><span>Tổng tiền dự kiến:</span><span id="purGrandTotal">0 ₫</span></div>
+        <div style="font-size:12px; color:#b45309; margin:6px 0 10px;">
+          💡 Kế toán chỉ thanh toán cho NCC sau khi Thủ kho kiểm đếm thực tế và xác nhận nhập kho (trừ hàng lỗi nếu có).
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Ghi chú</label>
+          <input type="text" id="purNotes" class="form-control" placeholder="${isThuKho ? 'VD: Đề xuất nhập thêm hàng sắp hết tồn...' : 'VD: Nhập lô hàng tháng 12...'}" />
         </div>
       </div>
 
@@ -2267,7 +2248,6 @@ function calcPurchaseTotals() {
     tr.querySelector('.pur-line-total').textContent = formatVND(line);
   });
   document.getElementById('purGrandTotal').textContent = formatVND(grand);
-  document.getElementById('purPaid').value = grand;
 }
 
 async function submitPurchase(e) {
@@ -2289,8 +2269,7 @@ async function submitPurchase(e) {
         supplier_id: Number(document.getElementById('purSupplier').value),
         supplier_invoice_no: document.getElementById('purVatNo').value,
         warehouse_status: document.getElementById('purWhStatus').value,
-        payment_method: document.getElementById('purMethod').value,
-        paid_amount: Number(document.getElementById('purPaid').value || 0),
+        paid_amount: 0,
         notes: document.getElementById('purNotes').value,
         items,
       }),
