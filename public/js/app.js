@@ -3951,8 +3951,8 @@ async function openStocktakeModal(preselectId = null) {
         </table>
       </div>
       <div class="form-group" style="margin-top:12px;">
-        <label>Lý do điều chỉnh (Hư hỏng, thất thoát, kiểm kê định kỳ...) *</label>
-        <input type="text" id="stReason" class="form-control" placeholder="VD: Kiểm kê cuối tháng phát hiện thiếu 1 chiếc..." required />
+        <label id="stReasonLabel">Lý do kiểm kê / điều chỉnh (chỉ bắt buộc khi có chênh lệch &ne; 0)</label>
+        <input type="text" id="stReason" class="form-control" placeholder="Nếu khớp hoàn toàn có thể bỏ trống (mặc định: Kiểm kê định kỳ)..." />
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
@@ -3990,7 +3990,7 @@ function addStocktakeRow(preselectId = null) {
     <td><input type="number" class="form-control st-system-qty" value="${targetProd?.stock_qty ?? 0}" readonly style="background:#f8fafc;" /></td>
     <td><input type="number" min="0" class="form-control st-actual-qty" value="${targetProd?.stock_qty ?? 0}" oninput="updateStocktakeRowDiff(this.closest('tr'))" required /></td>
     <td class="text-right st-diff-cell" style="font-weight:700; color:#64748b;">0</td>
-    <td><button type="button" class="btn btn-danger btn-sm" onclick="this.closest('tr').remove()">✕</button></td>
+    <td><button type="button" class="btn btn-danger btn-sm" onclick="this.closest('tr').remove(); syncStocktakeReasonRequired();">✕</button></td>
   `;
   tbody.appendChild(tr);
   updateStocktakeRowDiff(tr);
@@ -4004,6 +4004,23 @@ function onStocktakeRowProdChange(sel) {
   updateStocktakeRowDiff(tr);
 }
 
+function syncStocktakeReasonRequired() {
+  const reasonInp = document.getElementById('stReason');
+  const reasonLbl = document.getElementById('stReasonLabel');
+  if (!reasonInp) return;
+  const hasDiff = [...document.querySelectorAll('#stItemsBody tr')].some((row) => {
+    const sys = Number(row.querySelector('.st-system-qty')?.value || 0);
+    const act = Number(row.querySelector('.st-actual-qty')?.value || 0);
+    return act !== sys;
+  });
+  reasonInp.required = hasDiff;
+  if (reasonLbl) {
+    reasonLbl.innerHTML = hasDiff
+      ? '<span style="color:#b45309;">⚠️ Lý do điều chỉnh (bắt buộc vì có chênh lệch &ne; 0) *</span>'
+      : 'Lý do kiểm kê / điều chỉnh (chỉ bắt buộc khi có chênh lệch &ne; 0)';
+  }
+}
+
 function updateStocktakeRowDiff(tr) {
   if (!tr) return;
   const sys = Number(tr.querySelector('.st-system-qty').value || 0);
@@ -4012,6 +4029,7 @@ function updateStocktakeRowDiff(tr) {
   const cell = tr.querySelector('.st-diff-cell');
   cell.textContent = diff > 0 ? `+${diff}` : `${diff}`;
   cell.style.color = diff < 0 ? '#dc2626' : diff > 0 ? '#16a34a' : '#64748b';
+  syncStocktakeReasonRequired();
 }
 
 async function submitStocktake(e) {
