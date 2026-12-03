@@ -127,40 +127,68 @@ router.get('/adjustments', requireRole('Admin', 'ThuKho', 'KeToan'), async (req,
   }
 });
 
-// Lập phiếu kiểm kho / Cân bằng tồn kho (Stocktake)
+// Lập phiếu kiểm kho / Cân bằng tồn kho (Stocktake - hỗ trợ 1 hoặc nhiều dòng linh kiện)
 router.post('/adjust', requireRole('Admin', 'ThuKho', 'KeToan'), async (req, res) => {
   const client = await pool.connect();
   try {
-    const { product_id, actual_qty, reason } = req.body;
-    const actual = Number(actual_qty);
-    if (!product_id || !Number.isInteger(actual) || actual < 0) {
-      return res.status(400).json({ error: 'Số lượng kiểm đếm thực tế phải là số nguyên >= 0.' });
+    const rawItems = Array.isArray(req.body?.items)
+      ? req.body.items
+      : [{ product_id: req.body?.product_id, actual_qty: req.body?.actual_qty }];
+    const reasonText = (req.body?.reason || 'Kiểm kê định kỳ').trim() || 'Kiểm kê định kỳ';
+
+    if (rawItems.length === 0) {
+      return res.status(400).json({ error: 'Vui lòng thêm ít nhất 1 linh kiện để kiểm kê.' });
+    }
+
+    const seenProdIds = new Set();
+    const items = [];
+    for (const item of rawItems) {
+      const pid = Number(item?.product_id);
+      const actual = Number(item?.actual_qty);
+      if (!pid || !Number.isInteger(actual) || actual < 0) {
+        return res.status(400).json({ error: 'Số lượng kiểm đếm thực tế phải là số nguyên >= 0.' });
+      }
+      if (seenProdIds.has(pid)) {
+        return res.status(400).json({ error: 'Có linh kiện bị chọn trùng dòng trong cùng phiếu kiểm kho.' });
+      }
+      seenProdIds.add(pid);
+      items.push({ product_id: pid, actual_qty: actual });
     }
 
     await client.query('BEGIN');
-    const prodRes = await client.query(
-      'SELECT product_id, product_name, stock_qty FROM products WHERE product_id = $1 FOR UPDATE',
-      [Number(product_id)]
-    );
-    if (prodRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    const ts = Date.now().toString().slice(-8);
+    const created = [];
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const { product_id, actual_qty: actual } = items[idx];
+      const prodRes = await client.query(
+        'SELECT product_id, product_name, stock_qty FROM products WHERE product_id = $1 FOR UPDATE',
+        [product_id]
+      );
+      if (prodRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Không tìm thấy sản phẩm trong phiếu kiểm kho.' });
+      }
+
+      const prod = prodRes.rows[0];
+      const systemQty = Number(prod.stock_qty);
+      const diffQty = actual - systemQty;
+      const adjNo = items.length === 1 ? `KK-${ts}` : `KK-${ts}-${idx + 1}`;
+
+      const adjRes = await client.query(
+        `INSERT INTO stock_adjustments (adjustment_no, product_id, user_id, system_qty, actual_qty, diff_qty, reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [adjNo, prod.product_id, req.session.user.user_id, systemQty, actual, diffQty, reasonText]
+      );
+      await client.query('UPDATE products SET stock_qty = $1 WHERE product_id = $2', [actual, prod.product_id]);
+      created.push(adjRes.rows[0]);
     }
 
-    const prod = prodRes.rows[0];
-    const systemQty = Number(prod.stock_qty);
-    const diffQty = actual - systemQty;
-    const adjNo = 'KK-' + Date.now().toString().slice(-8);
-
-    const adjRes = await client.query(
-      `INSERT INTO stock_adjustments (adjustment_no, product_id, user_id, system_qty, actual_qty, diff_qty, reason)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [adjNo, prod.product_id, req.session.user.user_id, systemQty, actual, diffQty, (reason || 'Kiểm kê định kỳ').trim()]
-    );
-
-    await client.query('UPDATE products SET stock_qty = $1 WHERE product_id = $2', [actual, prod.product_id]);
     await client.query('COMMIT');
-    res.status(201).json(adjRes.rows[0]);
+    res.status(201).json({
+      message: `Đã lập ${created.length} phiếu kiểm kho và cập nhật Thẻ kho thành công!`,
+      adjustments: created,
+    });
   } catch (err) {
     await client.query('ROLLBACK');
     res.status(500).json({ error: 'Lỗi lập phiếu kiểm kho.' });

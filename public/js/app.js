@@ -3925,63 +3925,124 @@ async function submitMoveShelf(e, productId) {
 }
 
 async function openStocktakeModal(preselectId = null) {
-  const products = cachedShelfProducts.length ? cachedShelfProducts : await apiFetch('/api/products?lite=1');
+  const products = await apiFetch('/api/products?lite=1');
   cachedShelfProducts = products;
-  const firstProd = products.find((p) => Number(p.product_id) === Number(preselectId)) || products[0];
 
   openModal(
     'Lập Phiếu Kiểm Kho / Cân Bằng Tồn Kho',
     `
     <form onsubmit="submitStocktake(event)">
-      <div class="form-group">
-        <label>Chọn linh kiện cần kiểm kê *</label>
-        <select id="stProd" class="form-control" onchange="onStocktakeProdChange()">
-          ${products.map((p) => `<option value="${p.product_id}" data-qty="${p.stock_qty}" ${Number(p.product_id) === Number(firstProd?.product_id) ? 'selected' : ''}>${p.sku} - ${p.product_name} (Phần mềm: ${p.stock_qty})</option>`).join('')}
-        </select>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong>Danh sách linh kiện kiểm kê thực tế</strong>
+        <button type="button" class="btn btn-success btn-sm" onclick="addStocktakeRow()">+ Thêm dòng linh kiện</button>
       </div>
-      <div class="form-grid-2">
-        <div class="form-group">
-          <label>Tồn trên phần mềm</label>
-          <input type="number" id="stSystemQty" class="form-control" value="${firstProd?.stock_qty ?? 0}" readonly style="background:#f8fafc;" />
-        </div>
-        <div class="form-group">
-          <label>Số lượng thực tế đếm được *</label>
-          <input type="number" min="0" id="stActualQty" class="form-control" value="${firstProd?.stock_qty ?? 0}" required />
-        </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Linh kiện cần kiểm kê *</th>
+              <th style="width:110px;">Tồn phần mềm</th>
+              <th style="width:120px;">Thực tế đếm *</th>
+              <th class="text-right" style="width:95px;">Chênh lệch</th>
+              <th style="width:40px;"></th>
+            </tr>
+          </thead>
+          <tbody id="stItemsBody"></tbody>
+        </table>
       </div>
-      <div class="form-group">
-        <label>Lý do điều chỉnh (Hư hỏng, thất thoát, kiểm kê định kỳ...)</label>
+      <div class="form-group" style="margin-top:12px;">
+        <label>Lý do điều chỉnh (Hư hỏng, thất thoát, kiểm kê định kỳ...) *</label>
         <input type="text" id="stReason" class="form-control" placeholder="VD: Kiểm kê cuối tháng phát hiện thiếu 1 chiếc..." required />
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
         <button type="submit" class="btn btn-primary">Lưu Phiếu Kiểm Kho</button>
       </div>
-    </form>`
+    </form>`,
+    true
   );
+  addStocktakeRow(preselectId);
 }
 
-function onStocktakeProdChange() {
-  const sel = document.getElementById('stProd');
-  const qty = sel.options[sel.selectedIndex].getAttribute('data-qty') || 0;
-  document.getElementById('stSystemQty').value = qty;
-  document.getElementById('stActualQty').value = qty;
+function addStocktakeRow(preselectId = null) {
+  const tbody = document.getElementById('stItemsBody');
+  if (!tbody || !cachedShelfProducts.length) return;
+  const usedIds = new Set([...document.querySelectorAll('#stItemsBody .st-prod')].map((s) => Number(s.value)));
+  const targetProd =
+    (preselectId ? cachedShelfProducts.find((p) => Number(p.product_id) === Number(preselectId)) : null) ||
+    cachedShelfProducts.find((p) => !usedIds.has(Number(p.product_id))) ||
+    cachedShelfProducts[0];
+
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td>
+      <select class="form-control st-prod" onchange="onStocktakeRowProdChange(this)">
+        ${cachedShelfProducts
+          .map(
+            (p) =>
+              `<option value="${p.product_id}" data-qty="${p.stock_qty}" ${
+                Number(p.product_id) === Number(targetProd?.product_id) ? 'selected' : ''
+              }>${p.sku} - ${p.product_name} (Phần mềm: ${p.stock_qty})</option>`
+          )
+          .join('')}
+      </select>
+    </td>
+    <td><input type="number" class="form-control st-system-qty" value="${targetProd?.stock_qty ?? 0}" readonly style="background:#f8fafc;" /></td>
+    <td><input type="number" min="0" class="form-control st-actual-qty" value="${targetProd?.stock_qty ?? 0}" oninput="updateStocktakeRowDiff(this.closest('tr'))" required /></td>
+    <td class="text-right st-diff-cell" style="font-weight:700; color:#64748b;">0</td>
+    <td><button type="button" class="btn btn-danger btn-sm" onclick="this.closest('tr').remove()">✕</button></td>
+  `;
+  tbody.appendChild(tr);
+  updateStocktakeRowDiff(tr);
+}
+
+function onStocktakeRowProdChange(sel) {
+  const tr = sel.closest('tr');
+  const qty = Number(sel.options[sel.selectedIndex]?.getAttribute('data-qty') || 0);
+  tr.querySelector('.st-system-qty').value = qty;
+  tr.querySelector('.st-actual-qty').value = qty;
+  updateStocktakeRowDiff(tr);
+}
+
+function updateStocktakeRowDiff(tr) {
+  if (!tr) return;
+  const sys = Number(tr.querySelector('.st-system-qty').value || 0);
+  const act = Number(tr.querySelector('.st-actual-qty').value || 0);
+  const diff = act - sys;
+  const cell = tr.querySelector('.st-diff-cell');
+  cell.textContent = diff > 0 ? `+${diff}` : `${diff}`;
+  cell.style.color = diff < 0 ? '#dc2626' : diff > 0 ? '#16a34a' : '#64748b';
 }
 
 async function submitStocktake(e) {
   e.preventDefault();
+  const rows = [...document.querySelectorAll('#stItemsBody tr')];
+  if (rows.length === 0) return showToast('Vui lòng thêm ít nhất 1 linh kiện để kiểm kê.', 'error');
+
+  const items = rows.map((tr) => ({
+    product_id: Number(tr.querySelector('.st-prod').value),
+    actual_qty: Number(tr.querySelector('.st-actual-qty').value),
+  }));
+  const uniqueIds = new Set(items.map((x) => x.product_id));
+  if (uniqueIds.size !== items.length) {
+    return showToast('Có linh kiện bị chọn trùng dòng, vui lòng kiểm tra lại.', 'error');
+  }
+
   try {
-    await apiFetch('/api/inventory/adjust', {
+    const res = await apiFetch('/api/inventory/adjust', {
       method: 'POST',
       body: JSON.stringify({
-        product_id: Number(document.getElementById('stProd').value),
-        actual_qty: Number(document.getElementById('stActualQty').value),
+        items,
         reason: document.getElementById('stReason').value,
       }),
     });
     closeModal();
-    showToast('Đã lập phiếu kiểm kho và cập nhật Thẻ kho!');
-    renderInventoryTab(document.getElementById('invtSearch')?.value || '', document.getElementById('invtStatus')?.value || 'all');
+    showToast(res.message || 'Đã lập phiếu kiểm kho và cập nhật Thẻ kho!');
+    if (document.getElementById('stBody')) {
+      renderStocktakeTab(document.getElementById('stSearch')?.value || '');
+    } else {
+      renderInventoryTab(document.getElementById('invtSearch')?.value || '', document.getElementById('invtStatus')?.value || 'all');
+    }
   } catch (err) {
     showToast(err.message, 'error');
   }
