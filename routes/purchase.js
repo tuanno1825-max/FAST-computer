@@ -358,13 +358,19 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       processedDetails.push({ ...d, orderedQty, recvQty, price });
     }
 
-    if (totalReceived <= 0) {
+    const defectCount = totalOrdered - totalReceived;
+    const defectReason = (req.body?.defect_reason || '').trim();
+    if (defectCount > 0 && !defectReason) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Tổng số lượng thực nhận đạt chuẩn phải > 0.' });
+      return res.status(400).json({ error: 'Vui lòng nhập lý do chênh lệch / hàng lỗi khi số lượng thực nhận ít hơn số lượng đặt.' });
     }
 
     for (const d of processedDetails) {
       if (d.recvQty === 0) {
+        await client.query('DELETE FROM warranty_serials WHERE receipt_id = $1 AND product_id = $2', [
+          rec.receipt_id,
+          d.product_id,
+        ]);
         await client.query('DELETE FROM purchase_details WHERE pur_detail_id = $1', [d.pur_detail_id]);
       } else if (d.recvQty !== d.orderedQty) {
         await client.query(
@@ -419,16 +425,12 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       }
     }
 
-    const defectCount = totalOrdered - totalReceived;
-    const defectReason = (req.body?.defect_reason || '').trim();
-    if (defectCount > 0 && !defectReason) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Vui lòng nhập lý do chênh lệch / hàng lỗi khi số lượng thực nhận ít hơn số lượng đặt.' });
-    }
     const oldPaid = Number(rec.paid_amount || 0);
     let finalPaid = oldPaid;
     let extraNote = '';
-    if (defectCount > 0) {
+    if (totalReceived === 0) {
+      extraNote = `[Từ chối nhập toàn bộ 0/${totalOrdered} SP lỗi — Lý do: ${defectReason}]`;
+    } else if (defectCount > 0) {
       extraNote = `[Kiểm kho thực nhận ${totalReceived}/${totalOrdered} SP, trừ ${defectCount} SP lỗi/thiếu — Lý do: ${defectReason}]`;
     }
 
@@ -457,9 +459,11 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     await client.query('COMMIT');
     res.json({
       message:
-        defectCount > 0
-          ? `Đã nhập kho ${totalReceived}/${totalOrdered} SP đạt chuẩn (trừ ${defectCount} SP lỗi) cho phiếu ${rec.receipt_no}. Kế toán đã có thể thanh toán đúng ${actualTotal.toLocaleString('vi-VN')} ₫!`
-          : `Đã xác nhận nhập kho phiếu ${rec.receipt_no} (${totalReceived} SP) thành công! Kế toán đã có thể thanh toán cho NCC.`,
+        totalReceived === 0
+          ? `Đã từ chối nhập toàn bộ 0/${totalOrdered} SP lỗi cho phiếu ${rec.receipt_no} (Tổng tiền = 0 ₫, không phát sinh công nợ NCC).`
+          : defectCount > 0
+            ? `Đã nhập kho ${totalReceived}/${totalOrdered} SP đạt chuẩn (trừ ${defectCount} SP lỗi) cho phiếu ${rec.receipt_no}. Kế toán đã có thể thanh toán đúng ${actualTotal.toLocaleString('vi-VN')} ₫!`
+            : `Đã xác nhận nhập kho phiếu ${rec.receipt_no} (${totalReceived} SP) thành công! Kế toán đã có thể thanh toán cho NCC.`,
     });
   } catch (err) {
     await client.query('ROLLBACK');
