@@ -2406,6 +2406,9 @@ async function renderSalesTab(q = '', from = '', to = '', status = '', channel =
 
           let actionBtns = '';
           if (!isVoid) {
+            if (i.sales_channel === 'Online' && isOnlinePending && i.needs_serial_assign) {
+              actionBtns += `<button class="btn btn-outline btn-sm" onclick="openAssignInvoiceSerialsModal(${i.invoice_id})" title="Linh kiện có S/N sẵn trong kho — cần chọn S/N xuất kho trước khi giao">🏷️ Gán S/N</button> `;
+            }
             if (i.payment_status === 'ChoThanhToan') {
               actionBtns += `<button class="btn btn-success btn-sm" onclick="openCollectInvoiceModal(${i.invoice_id}, '${i.invoice_no}', ${Number(i.debt_amount)}, 'ChuyenKhoan', true, 'ck')">💳 Nhận CK</button> `;
             } else if (i.payment_status === 'ChoGiaoHang' && i.sales_channel === 'Online') {
@@ -2783,6 +2786,9 @@ async function deliverOnlineInvoice(invoiceId, invoiceNo, reopenDetail = false) 
     if (typeof loadDashboard === 'function') loadDashboard();
   } catch (err) {
     showToast(err.message, 'error');
+    if (/Gán S\/N|Serial/i.test(err.message || '')) {
+      openAssignInvoiceSerialsModal(invoiceId);
+    }
   }
 }
 

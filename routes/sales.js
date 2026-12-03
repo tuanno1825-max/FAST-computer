@@ -116,7 +116,22 @@ router.get('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => {
 
     const result = await pool.query(
       `SELECT i.*, c.customer_name, c.phone AS customer_phone, u.full_name AS staff_name,
-              EXISTS (SELECT 1 FROM payments pm WHERE pm.invoice_id = i.invoice_id AND pm.payment_type = 'Chi') AS has_refund
+              EXISTS (SELECT 1 FROM payments pm WHERE pm.invoice_id = i.invoice_id AND pm.payment_type = 'Chi') AS has_refund,
+              EXISTS (
+                SELECT 1 FROM invoice_details id
+                WHERE id.invoice_id = i.invoice_id
+                  AND EXISTS (
+                    SELECT 1 FROM warranty_serials ws_avail
+                    LEFT JOIN purchase_receipts pr ON ws_avail.receipt_id = pr.receipt_id
+                    WHERE ws_avail.product_id = id.product_id
+                      AND ws_avail.status = 'TrongKho'
+                      AND (ws_avail.receipt_id IS NULL OR pr.warehouse_status = 'DaNhapKho')
+                  )
+                  AND (
+                    SELECT COUNT(*) FROM warranty_serials ws_inv
+                    WHERE ws_inv.invoice_id = i.invoice_id AND ws_inv.product_id = id.product_id
+                  ) < id.quantity
+              ) AS needs_serial_assign
        FROM invoices i
        JOIN customers c ON i.customer_id = c.customer_id
        JOIN users u ON i.user_id = u.user_id
@@ -714,6 +729,31 @@ router.post('/:id/deliver', requireRole('Admin', 'BanHang', 'ThuKho', 'KeToan'),
     ) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Chỉ áp dụng cho đơn Online đã nhận chuyển khoản trước và đang chờ giao hàng.' });
+    }
+    const missingSnRes = await client.query(
+      `SELECT p.sku
+       FROM invoice_details id
+       JOIN products p ON id.product_id = p.product_id
+       WHERE id.invoice_id = $1
+         AND EXISTS (
+           SELECT 1 FROM warranty_serials ws_avail
+           LEFT JOIN purchase_receipts pr ON ws_avail.receipt_id = pr.receipt_id
+           WHERE ws_avail.product_id = id.product_id
+             AND ws_avail.status = 'TrongKho'
+             AND (ws_avail.receipt_id IS NULL OR pr.warehouse_status = 'DaNhapKho')
+         )
+         AND (
+           SELECT COUNT(*) FROM warranty_serials ws_inv
+           WHERE ws_inv.invoice_id = id.invoice_id AND ws_inv.product_id = id.product_id
+         ) < id.quantity`,
+      [inv.invoice_id]
+    );
+    if (missingSnRes.rows.length > 0) {
+      await client.query('ROLLBACK');
+      const skus = missingSnRes.rows.map((r) => r.sku).join(', ');
+      return res.status(400).json({
+        error: `Đơn có linh kiện quản lý Serial (${skus}) sẵn trong kho. Vui lòng bấm "🏷️ Gán S/N" trước khi xác nhận giao hàng!`,
+      });
     }
     const noteAppend = '[Đã giao hàng thành công — Ghi nhận doanh thu]';
     const newNotes = inv.notes ? `${inv.notes} | ${noteAppend}` : noteAppend;
