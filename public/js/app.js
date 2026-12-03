@@ -1219,7 +1219,7 @@ async function renderSuppliersTab(q = '', hasDebt = false, status = '') {
             ${canPay && hasDebtNow ? `<button class="btn btn-warning btn-sm" onclick='openPaySupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>💸 Trả nợ</button>` : ''}
             <button class="btn btn-outline btn-sm" onclick='openSupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>Sửa</button>
             ${canToggle ? `<button class="btn btn-outline btn-sm" onclick="toggleSupplierActive(${s.supplier_id}, ${isActive})">${isActive ? '⏸️ Ngừng hợp tác' : '▶️ Hợp tác lại'}</button>` : ''}
-            ${canDelete ? `<button class="btn btn-danger btn-sm" ${hasDebtNow || s.has_transactions ? `disabled title="${hasDebtNow ? 'Không thể xóa NCC đang có dư nợ phải trả' : 'Nhà cung cấp đã phát sinh phiếu nhập hàng — không thể xóa'}"` : ''} onclick="deleteSupplier(${s.supplier_id})">Xóa</button>` : ''}
+            ${canDelete && !hasDebtNow && !s.has_transactions ? `<button class="btn btn-danger btn-sm" onclick="deleteSupplier(${s.supplier_id})">Xóa</button>` : ''}
           </div>
         </td>
       </tr>`;
