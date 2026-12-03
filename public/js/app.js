@@ -4168,8 +4168,8 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
       </div>
 
       <div class="kpi-grid" style="grid-template-columns:repeat(2,1fr); margin-bottom:16px;">
-        <div class="kpi-card success"><div class="kpi-label">Tổng Thu trong kỳ (theo bộ lọc)</div><div class="kpi-value" id="finTotalThu">0 ₫</div></div>
-        <div class="kpi-card warn"><div class="kpi-label">Tổng Chi trong kỳ (theo bộ lọc)</div><div class="kpi-value" id="finTotalChi">0 ₫</div></div>
+        <div class="kpi-card success"><div class="kpi-label">Tổng Thu trong kỳ (bỏ chuyển quỹ nội bộ)</div><div class="kpi-value" id="finTotalThu">0 ₫</div></div>
+        <div class="kpi-card warn"><div class="kpi-label">Tổng Chi trong kỳ (bỏ chuyển quỹ nội bộ)</div><div class="kpi-value" id="finTotalChi">0 ₫</div></div>
       </div>
 
       <div class="table-wrap">
@@ -4203,8 +4203,14 @@ async function renderFinanceTab(q = '', type = '', method = '', from = '', to = 
   if (!document.getElementById('finBody')) return;
   const rows = data.payments || [];
   cachedFinancePayments = rows;
-  const totalThu = rows.filter((r) => r.payment_type === 'Thu').reduce((s, r) => s + Number(r.amount || 0), 0);
-  const totalChi = rows.filter((r) => r.payment_type === 'Chi').reduce((s, r) => s + Number(r.amount || 0), 0);
+  const isInternalTransfer = (r) =>
+    r.voucher_category === 'ChuyenQuy' || /^(nhận )?chuyển quỹ nội bộ/i.test((r.notes || '').trim());
+  const totalThu = data.periodSummary
+    ? Number(data.periodSummary.total_thu || 0)
+    : rows.filter((r) => r.payment_type === 'Thu' && !isInternalTransfer(r)).reduce((s, r) => s + Number(r.amount || 0), 0);
+  const totalChi = data.periodSummary
+    ? Number(data.periodSummary.total_chi || 0)
+    : rows.filter((r) => r.payment_type === 'Chi' && !isInternalTransfer(r)).reduce((s, r) => s + Number(r.amount || 0), 0);
 
   document.getElementById('finTotalThu').textContent = formatVND(totalThu);
   document.getElementById('finTotalChi').textContent = formatVND(totalChi);

@@ -52,7 +52,7 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
     const hasFilter = Boolean((req.query.q || '').trim() || type || method || from || to);
     const rowLimit = hasFilter ? 200 : 50;
 
-    const [rowsRes, debtRes, fundBalances] = await Promise.all([
+    const [rowsRes, periodRes, debtRes, fundBalances] = await Promise.all([
       pool.query(
         `SELECT pm.*, u.full_name AS staff_name, i.invoice_no, pr.receipt_no
          FROM payments pm
@@ -62,6 +62,17 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
          WHERE ${where.join(' AND ')}
          ORDER BY pm.payment_date DESC
          LIMIT ${rowLimit}`,
+        params
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN pm.payment_type = 'Thu' THEN pm.amount ELSE 0 END), 0) AS total_thu,
+           COALESCE(SUM(CASE WHEN pm.payment_type = 'Chi' THEN pm.amount ELSE 0 END), 0) AS total_chi
+         FROM payments pm
+         JOIN users u ON pm.user_id = u.user_id
+         WHERE ${where.join(' AND ')}
+           AND pm.voucher_category <> 'ChuyenQuy'
+           AND COALESCE(pm.notes, '') !~* '^(nhận )?chuyển quỹ nội bộ'`,
         params
       ),
       pool.query(`
@@ -75,6 +86,7 @@ router.get('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
     res.json({
       payments: rowsRes.rows,
       debtSummary: { ...debtRes.rows[0], ...fundBalances },
+      periodSummary: periodRes.rows[0],
     });
   } catch (err) {
     res.status(500).json({ error: 'Lỗi tải sổ quỹ Thu - Chi.' });

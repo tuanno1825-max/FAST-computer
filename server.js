@@ -670,6 +670,32 @@ async function ensureSchemaMigrations() {
         AND paid_amount = 0
         AND COALESCE(notes, '') LIKE '[Đặt Online - COD]%'
     `);
+    await pool.query(`
+      UPDATE payments
+      SET voucher_category = 'ChuyenQuy'
+      WHERE voucher_category = 'ThuChiKhac'
+        AND invoice_id IS NULL
+        AND receipt_id IS NULL
+        AND COALESCE(notes, '') ~* '^(nhận )?chuyển quỹ nội bộ'
+    `);
+    await pool.query(`
+      UPDATE payments
+      SET voucher_category = 'GopVon'
+      WHERE payment_type = 'Thu'
+        AND voucher_category = 'ThuChiKhac'
+        AND invoice_id IS NULL
+        AND receipt_id IS NULL
+        AND COALESCE(notes, '') ~* '(góp(\\s+thêm)?\\s*vốn|vốn\\s*góp|thêm\\s*vốn)'
+    `);
+    await pool.query(`
+      UPDATE payments
+      SET voucher_category = 'RutVon'
+      WHERE payment_type = 'Chi'
+        AND voucher_category = 'ThuChiKhac'
+        AND invoice_id IS NULL
+        AND receipt_id IS NULL
+        AND COALESCE(notes, '') ~* 'rút(\\s+bớt)?\\s*vốn'
+    `);
   } catch (err) {
     console.error('Schema migration warning:', err.message);
   }
