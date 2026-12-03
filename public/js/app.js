@@ -2846,7 +2846,7 @@ async function openConfirmReturnModal(invoiceId, fromInventory = false) {
           <label>Kết quả kiểm tra hàng hoàn về *</label>
           <select id="retWhCondition" class="form-control" onchange="document.querySelectorAll('.ret-shelf-sel').forEach(s => s.disabled = (this.value === 'defective'))">
             <option value="intact">✅ Hàng còn nguyên vẹn → Nhập lại kho bán & Xếp lên kệ</option>
-            <option value="defective">🔴 Hàng bị LỖI / HỎNG → Không cộng tồn bán (Chuyển Bảo hành)</option>
+            <option value="defective">🔴 Hàng bị LỖI / HỎNG → Không xếp lên kệ (Có S/N: chuyển BH; Không S/N: loại bỏ)</option>
           </select>
         </div>
         <div class="table-wrap" style="margin-bottom:12px;">
