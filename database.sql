@@ -50,6 +50,7 @@ CREATE TABLE suppliers (
     rma_address     VARCHAR(255),
     bank_account    VARCHAR(150),
     payable_balance NUMERIC(15, 2) NOT NULL DEFAULT 0 CHECK (payable_balance >= 0),
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

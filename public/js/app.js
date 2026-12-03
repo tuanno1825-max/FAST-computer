@@ -1145,15 +1145,21 @@ async function deleteCustomer(id) {
 // ============================================================================
 // 4. QUẢN LÝ NHÀ CUNG CẤP (SUPPLIERS)
 // ============================================================================
-async function renderSuppliersTab(q = '', hasDebt = false) {
+async function renderSuppliersTab(q = '', hasDebt = false, status = '') {
   const canDelete = ['Admin', 'KeToan'].includes(currentUser.role);
   const canPay = ['Admin', 'KeToan'].includes(currentUser.role);
+  const canToggle = ['Admin', 'KeToan', 'ThuKho'].includes(currentUser.role);
 
   document.getElementById('tab-dynamic').innerHTML = `
     <div class="panel">
       <div class="toolbar" style="gap:8px;">
         <div class="search-box" style="max-width:none; flex-wrap:wrap; align-items:center;">
           <input type="text" id="supSearch" class="form-control" style="min-width:220px; flex:1;" placeholder="Tìm tên NCC, MST, Sale phụ trách, STK..." value="${q}" onkeydown="if(event.key==='Enter') applySupplierFilters()" />
+          <select id="supStatusFilter" class="form-control" style="width:170px;" onchange="applySupplierFilters()">
+            <option value="" ${status === '' ? 'selected' : ''}>Tất cả trạng thái</option>
+            <option value="active" ${status === 'active' ? 'selected' : ''}>Đang hợp tác</option>
+            <option value="inactive" ${status === 'inactive' ? 'selected' : ''}>Ngừng hợp tác</option>
+          </select>
           <label style="display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; color:#d97706; cursor:pointer; white-space:nowrap;">
             <input type="checkbox" id="supDebtFilter" ${hasDebt ? 'checked' : ''} onchange="applySupplierFilters()" />
             Chỉ NCC đang có dư nợ (TK 331 &gt; 0)
@@ -1179,7 +1185,7 @@ async function renderSuppliersTab(q = '', hasDebt = false) {
       </div>
     </div>`;
 
-  const params = new URLSearchParams({ q, has_debt: hasDebt });
+  const params = new URLSearchParams({ q, has_debt: hasDebt, status });
   const rows = await apiFetch(`/api/suppliers?${params.toString()}`);
   cachedSuppliers = rows;
 
@@ -1187,11 +1193,18 @@ async function renderSuppliersTab(q = '', hasDebt = false) {
     ? rows
         .map((s) => {
           const hasDebtNow = Number(s.payable_balance) > 0;
+          const isActive = s.is_active !== false;
+          const statusBadge = isActive
+            ? '<span class="badge badge-success" style="font-size:11px;">Đang hợp tác</span>'
+            : '<span class="badge badge-secondary" style="background:#f1f5f9; color:#64748b; font-size:11px;">Ngừng hợp tác</span>';
           return `
-      <tr>
+      <tr style="${isActive ? '' : 'opacity:0.72;'}">
         <td>#${s.supplier_id}</td>
         <td>
-          <strong>${s.supplier_name}</strong>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>${s.supplier_name}</strong>
+            ${statusBadge}
+          </div>
           <div style="font-size:12px; color:#64748b;">Sale: ${s.sale_contact || 'Chưa cập nhật'}</div>
         </td>
         <td>
@@ -1205,6 +1218,7 @@ async function renderSuppliersTab(q = '', hasDebt = false) {
             <button class="btn btn-outline btn-sm" onclick="viewSupplierHistory(${s.supplier_id})">📜 Lịch sử</button>
             ${canPay && hasDebtNow ? `<button class="btn btn-warning btn-sm" onclick='openPaySupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>💸 Trả nợ</button>` : ''}
             <button class="btn btn-outline btn-sm" onclick='openSupplierModal(${JSON.stringify(s).replace(/'/g, "&#39;")})'>Sửa</button>
+            ${canToggle ? `<button class="btn btn-outline btn-sm" onclick="toggleSupplierActive(${s.supplier_id}, ${isActive})">${isActive ? '⏸️ Ngừng hợp tác' : '▶️ Hợp tác lại'}</button>` : ''}
             ${canDelete ? `<button class="btn btn-danger btn-sm" ${hasDebtNow || s.has_transactions ? `disabled title="${hasDebtNow ? 'Không thể xóa NCC đang có dư nợ phải trả' : 'Nhà cung cấp đã phát sinh phiếu nhập hàng — không thể xóa'}"` : ''} onclick="deleteSupplier(${s.supplier_id})">Xóa</button>` : ''}
           </div>
         </td>
@@ -1217,7 +1231,8 @@ async function renderSuppliersTab(q = '', hasDebt = false) {
 function applySupplierFilters() {
   renderSuppliersTab(
     document.getElementById('supSearch').value,
-    document.getElementById('supDebtFilter').checked
+    document.getElementById('supDebtFilter').checked,
+    document.getElementById('supStatusFilter').value
   );
 }
 
@@ -1380,6 +1395,18 @@ async function submitPaySupplier(e, id) {
     });
     closeModal();
     showToast('Đã lập Phiếu Chi trả nợ NCC (TK 331) thành công!');
+    applySupplierFilters();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function toggleSupplierActive(id, isActive) {
+  const actionText = isActive ? 'ngừng hợp tác với' : 'hợp tác lại với';
+  if (!confirm(`Bạn có chắc muốn ${actionText} nhà cung cấp này?`)) return;
+  try {
+    const res = await apiFetch(`/api/suppliers/${id}/toggle-active`, { method: 'PATCH' });
+    showToast(res.message);
     applySupplierFilters();
   } catch (err) {
     showToast(err.message, 'error');
@@ -2081,7 +2108,7 @@ async function printPurchaseReceipt(id) {
 }
 
 async function openCreatePurchaseModal(preselectProductId = null) {
-  const [suppliers, products] = await Promise.all([apiFetch('/api/suppliers'), apiFetch('/api/products?lite=1')]);
+  const [suppliers, products] = await Promise.all([apiFetch('/api/suppliers?active_only=true'), apiFetch('/api/products?lite=1')]);
   cachedSuppliers = suppliers;
   cachedProducts = products;
   const isThuKho = currentUser && currentUser.role === 'ThuKho';

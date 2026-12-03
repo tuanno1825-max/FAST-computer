@@ -671,6 +671,10 @@ async function ensureSchemaMigrations() {
         AND COALESCE(notes, '') LIKE '[Đặt Online - COD]%'
     `);
     await pool.query(`
+      ALTER TABLE suppliers
+      ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE
+    `);
+    await pool.query(`
       UPDATE payments
       SET voucher_category = 'ChuyenQuy'
       WHERE voucher_category = 'ThuChiKhac'

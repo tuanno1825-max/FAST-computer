@@ -581,6 +581,8 @@ router.get('/suppliers', requireAuth, async (req, res) => {
   try {
     const q = `%${(req.query.q || '').trim()}%`;
     const hasDebt = req.query.has_debt === 'true';
+    const activeOnly = req.query.active_only === 'true';
+    const status = (req.query.status || '').trim();
 
     let sql = `
       SELECT s.*,
@@ -591,6 +593,11 @@ router.get('/suppliers', requireAuth, async (req, res) => {
     `;
     if (hasDebt) {
       sql += ' AND s.payable_balance > 0';
+    }
+    if (activeOnly || status === 'active') {
+      sql += ' AND s.is_active = TRUE';
+    } else if (status === 'inactive') {
+      sql += ' AND s.is_active = FALSE';
     }
     sql += ' ORDER BY s.supplier_id DESC';
 
@@ -678,6 +685,24 @@ router.delete('/suppliers/:id', requireRole('Admin', 'KeToan'), async (req, res)
       return res.status(400).json({ error: 'Không thể xóa nhà cung cấp đã có lịch sử phiếu nhập hàng.' });
     }
     res.status(500).json({ error: 'Lỗi xóa nhà cung cấp.' });
+  }
+});
+
+// Ngừng hợp tác / Hợp tác lại với nhà cung cấp
+router.patch('/suppliers/:id/toggle-active', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      'UPDATE suppliers SET is_active = NOT is_active WHERE supplier_id = $1 RETURNING supplier_id, supplier_name, is_active',
+      [req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy nhà cung cấp.' });
+    const s = result.rows[0];
+    res.json({
+      supplier: s,
+      message: `Đã chuyển nhà cung cấp "${s.supplier_name}" sang trạng thái ${s.is_active ? 'Đang hợp tác' : 'Ngừng hợp tác'}.`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Lỗi cập nhật trạng thái hợp tác nhà cung cấp.' });
   }
 });
 

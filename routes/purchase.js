@@ -145,6 +145,14 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng chọn Nhà cung cấp và thêm ít nhất 1 sản phẩm.' });
     }
 
+    const supCheck = await client.query('SELECT supplier_name, is_active FROM suppliers WHERE supplier_id = $1', [Number(supplier_id)]);
+    if (supCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy nhà cung cấp.' });
+    }
+    if (supCheck.rows[0].is_active === false) {
+      return res.status(400).json({ error: `Nhà cung cấp "${supCheck.rows[0].supplier_name}" đã ngừng hợp tác, không thể lập phiếu nhập mới.` });
+    }
+
     let totalAmount = 0;
     for (const item of items) {
       const qty = Number(item.quantity);
