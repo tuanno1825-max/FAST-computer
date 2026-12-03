@@ -2047,7 +2047,7 @@ async function printPurchaseReceipt(id) {
       </div>
       <h2>${docTitle}</h2>
       <div class="sub">${subLine}</div>
-      <p><strong>Nhà cung cấp dự kiến:</strong> ${r.supplier_name} — ĐT: ${r.supplier_phone}</p>
+      <p><strong>${isReq ? 'Nhà cung cấp dự kiến' : 'Nhà cung cấp'}:</strong> ${r.supplier_name} — ĐT: ${r.supplier_phone}</p>
       <p><strong>Địa chỉ:</strong> ${r.supplier_address || '---'} | <strong>Ghi chú:</strong> ${r.notes || (isReq ? 'Đề xuất bổ sung tồn kho' : 'Nhập hàng kinh doanh')}</p>
       <table>
         <thead><tr><th>STT</th><th>Mã SKU</th><th>Tên linh kiện</th><th>ĐVT</th><th class="right">SL</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr></thead>
