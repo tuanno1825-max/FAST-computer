@@ -469,6 +469,14 @@ th {
 }
 .btn-danger:hover { background: #b91c1c; }
 
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.38;
+  cursor: not-allowed;
+  filter: grayscale(40%);
+}
+.btn-danger:disabled:hover { background: var(--danger); }
+
 .btn-warning {
   background: var(--warning);
   color: #ffffff;
