@@ -1,5 +1,11 @@
 const express = require('express');
 const pool = require('../db');
+const {
+  getSlotCapacity,
+  isSlotMatchingCategory,
+  getZoneRecommendationText,
+} = require('../utils/shelfRules');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
@@ -185,6 +191,14 @@ router.post('/adjust', requireRole('Admin', 'ThuKho', 'KeToan'), async (req, res
     }
 
     await client.query('COMMIT');
+    for (const a of created) {
+      logAudit(req, {
+        module: 'Kho',
+        action: 'STOCKTAKE',
+        target_ref: a.adjustment_no,
+        details: `Kiểm kê product_id=${a.product_id}: sổ ${a.system_qty} → thực tế ${a.actual_qty} (lệch ${a.diff_qty >= 0 ? '+' : ''}${a.diff_qty})`,
+      });
+    }
     res.status(201).json({
       message: `Đã lập ${created.length} phiếu kiểm kho và cập nhật Thẻ kho thành công!`,
       adjustments: created,
@@ -197,19 +211,64 @@ router.post('/adjust', requireRole('Admin', 'ThuKho', 'KeToan'), async (req, res
   }
 });
 
-// Chuyển vị trí kệ kho nhanh (Move Shelf)
+// Chuyển vị trí kệ kho nhanh (Move Shelf) - Kiểm tra sức chứa tối đa & cảnh báo phân khu loại kệ
 router.put('/move-shelf', requireRole('Admin', 'ThuKho'), async (req, res) => {
   try {
-    const { product_id, shelf_location } = req.body;
-    if (!product_id || !String(shelf_location || '').trim()) {
+    const { product_id, shelf_location, force_zone } = req.body;
+    const cleanShelf = String(shelf_location || '').trim();
+    if (!product_id || !cleanShelf) {
       return res.status(400).json({ error: 'Vui lòng chọn sản phẩm và vị trí kệ mới.' });
     }
+
+    const prodRes = await pool.query(
+      `SELECT p.product_id, p.sku, p.product_name, p.stock_qty, p.shelf_location, c.category_name
+       FROM products p
+       JOIN categories c ON p.category_id = c.category_id
+       WHERE p.product_id = $1`,
+      [Number(product_id)]
+    );
+    if (prodRes.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    const prod = prodRes.rows[0];
+
+    const cap = getSlotCapacity(cleanShelf);
+    const occRes = await pool.query(
+      'SELECT COALESCE(SUM(stock_qty), 0)::INT AS used_qty FROM products WHERE TRIM(COALESCE(shelf_location, \'\')) = $1 AND product_id <> $2',
+      [cleanShelf, prod.product_id]
+    );
+    const usedQty = Number(occRes.rows[0].used_qty || 0);
+    const moveQty = Number(prod.stock_qty || 0);
+    const nextTotal = usedQty + moveQty;
+
+    if (nextTotal > cap) {
+      const remain = Math.max(0, cap - usedQty);
+      return res.status(400).json({
+        error: `Ô "${cleanShelf}" không đủ chỗ chứa! Tối đa ${cap} SP, đang chứa ${usedQty} SP (chỉ còn trống ${remain} chỗ), không thể xếp thêm ${moveQty} SP "${prod.sku}".`,
+      });
+    }
+
+    if (!force_zone && !isSlotMatchingCategory(cleanShelf, prod.category_name)) {
+      const recZone = getZoneRecommendationText(prod.category_name);
+      return res.status(409).json({
+        requireConfirm: true,
+        warning: `Lưu ý phân khu: "${prod.product_name}" thuộc nhóm "${prod.category_name}" nên khuyến nghị xếp tại "${recZone}". Bạn vẫn muốn xếp tạm vào "${cleanShelf}"?`,
+      });
+    }
+
     const result = await pool.query(
       'UPDATE products SET shelf_location = $1 WHERE product_id = $2 RETURNING product_id, sku, product_name, shelf_location',
-      [String(shelf_location).trim(), Number(product_id)]
+      [cleanShelf, prod.product_id]
     );
-    if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
-    res.json(result.rows[0]);
+    logAudit(req, {
+      module: 'Kho',
+      action: 'MOVE_SHELF',
+      target_ref: prod.sku,
+      details: `Chuyển kệ "${prod.shelf_location || 'Chưa có'}" → "${cleanShelf}" (${nextTotal}/${cap} SP)${force_zone ? ' [Xếp khác khu đã xác nhận]' : ''}`,
+    });
+    res.json({
+      ...result.rows[0],
+      capacity_used: nextTotal,
+      capacity_max: cap,
+    });
   } catch (err) {
     res.status(500).json({ error: 'Lỗi chuyển vị trí kệ.' });
   }

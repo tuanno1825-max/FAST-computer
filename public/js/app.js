@@ -172,9 +172,60 @@ function setupNavigation() {
     });
   });
 
+  const btnChangePwd = document.getElementById('btnChangePassword');
+  if (btnChangePwd) {
+    btnChangePwd.addEventListener('click', openChangePasswordModal);
+  }
+
   document.getElementById('btnLogout').addEventListener('click', async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
     window.location.href = '/login.html';
+  });
+}
+
+function openChangePasswordModal() {
+  openModal(
+    'Đổi mật khẩu cá nhân',
+    `<form id="changePasswordForm">
+      <div class="form-group">
+        <label>Mật khẩu hiện tại *</label>
+        <input type="password" name="current_password" class="form-control" required autocomplete="current-password" />
+      </div>
+      <div class="form-group">
+        <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
+        <input type="password" name="new_password" class="form-control" required minlength="6" autocomplete="new-password" />
+      </div>
+      <div class="form-group">
+        <label>Xác nhận mật khẩu mới *</label>
+        <input type="password" name="confirm_password" class="form-control" required minlength="6" autocomplete="new-password" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu mật khẩu mới</button>
+      </div>
+    </form>`
+  );
+  document.getElementById('changePasswordForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {
+      current_password: fd.get('current_password'),
+      new_password: fd.get('new_password'),
+      confirm_password: fd.get('confirm_password'),
+    };
+    if (payload.new_password !== payload.confirm_password) {
+      return showToast('Mật khẩu xác nhận không khớp.', 'error');
+    }
+    try {
+      const res = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      closeModal();
+      showToast(res.message || 'Đổi mật khẩu thành công!');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   });
 }
 
@@ -191,6 +242,7 @@ function renderTab(tab) {
   if (tab === 'finance') return renderFinanceTab();
   if (tab === 'warranty') return renderWarrantyTab();
   if (tab === 'reports') return renderReportsTab();
+  if (tab === 'audit') return renderAuditTab();
 }
 
 // ============================================================================
@@ -1819,6 +1871,9 @@ async function rejectPurchaseRequest(receiptId, receiptNo) {
 async function confirmWarehouseReceipt(id, fromInventory = false) {
   try {
     const r = await apiFetch(`/api/purchases/${id}`);
+    if (!cachedShelfProducts.length) {
+      cachedShelfProducts = await apiFetch('/api/products?lite=1');
+    }
     const allSlots = WAREHOUSE_AISLES.flatMap((a) => a.slots);
     openModal(
       `🔍 Kiểm đếm & Xếp hàng lên kệ — ${r.receipt_no}`,
@@ -1860,9 +1915,27 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
                     ${remainQty > 0 ? `<input type="text" class="form-control wh-assign-serials" data-pid="${it.product_id}" placeholder="Thêm tối đa ${remainQty} S/N cách dấu phẩy..." />` : '<span style="font-size:11px; color:#64748b;">Đã đủ S/N</span>'}
                   </td>
                   <td>
-                    <select class="form-control wh-assign-shelf" data-pid="${it.product_id}">
-                      ${allSlots.map((s) => `<option value="${s}" ${s === it.shelf_location ? 'selected' : ''}>${s}</option>`).join('')}
-                    </select>
+                    ${(() => {
+                      const expectedCode = getExpectedAisleClient(it.category_name);
+                      const recLabel = expectedCode ? SHELF_ZONE_LABELS[expectedCode] : 'Tất cả dãy';
+                      const filteredSlots = allSlots.filter(
+                        (s) => isSlotMatchingCategoryClient(s, it.category_name) || s === it.shelf_location
+                      );
+                      const optionsHtml = filteredSlots
+                        .map((s) => {
+                          const cap = getSlotCapacityClient(s);
+                          const used = getSlotUsedQty(s);
+                          const isFull = used + Number(it.quantity) > cap && s !== it.shelf_location;
+                          const tag = isFull ? ` · ĐẦY ${used}/${cap}` : ` (${used}/${cap})`;
+                          return `<option value="${s}" ${s === it.shelf_location ? 'selected' : ''}>${s}${tag}</option>`;
+                        })
+                        .join('');
+                      return `
+                        <select class="form-control wh-assign-shelf" data-pid="${it.product_id}">
+                          ${optionsHtml}
+                        </select>
+                      `;
+                    })()}
                   </td>
                 </tr>`;
                 })
@@ -1918,10 +1991,22 @@ async function submitConfirmWarehouse(e, id, fromInventory = false) {
     }))
     .filter((x) => x.serials.length > 0);
   try {
-    const res = await apiFetch(`/api/purchases/${id}/confirm-warehouse`, {
-      method: 'POST',
-      body: JSON.stringify({ received_items, defect_reason, shelf_assignments, serial_assignments }),
-    });
+    const sendConfirm = async (forceZone = false) => {
+      const r = await fetch(`/api/purchases/${id}/confirm-warehouse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ received_items, defect_reason, shelf_assignments, serial_assignments, force_zone: forceZone }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 409 && data.requireConfirm) {
+        if (confirm(data.warning)) return sendConfirm(true);
+        return null;
+      }
+      if (!r.ok) throw new Error(data.error || 'Lỗi xác nhận nhập kho.');
+      return data;
+    };
+    const res = await sendConfirm(false);
+    if (!res) return;
     closeModal();
     showToast(res.message);
     if (fromInventory) {
@@ -3466,6 +3551,68 @@ const WAREHOUSE_AISLES = [
 
 let cachedShelfProducts = [];
 
+const SHELF_AISLE_CAPACITY = { A: 40, B: 20, C: 40, D: 25, SHOWROOM: 15 };
+const SHELF_ZONE_LABELS = {
+  A: 'Dãy A · CPU & Tản nhiệt',
+  B: 'Dãy B · VGA, Nguồn & Case',
+  C: 'Dãy C · RAM & Ổ cứng',
+  D: 'Dãy D · Mainboard, Màn hình & Gear',
+  SHOWROOM: 'Khu Trưng bày Showroom',
+};
+
+function getSlotAisleCodeClient(slotName) {
+  const s = String(slotName || '').trim();
+  if (!s) return null;
+  if (s.startsWith('Trưng bày')) return 'SHOWROOM';
+  const m = s.match(/^Dãy\s+([A-D])\b/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function getSlotCapacityClient(slotName) {
+  const code = getSlotAisleCodeClient(slotName);
+  return code ? SHELF_AISLE_CAPACITY[code] : 30;
+}
+
+function getExpectedAisleClient(categoryName) {
+  const c = String(categoryName || '').toLowerCase();
+  if (!c) return null;
+  if (c.includes('cpu') || c.includes('vi xử lý') || c.includes('tản nhiệt') || c.includes('cooler')) return 'A';
+  if (c.includes('vga') || c.includes('card màn hình') || c.includes('nguồn') || c.includes('psu') || c.includes('case')) return 'B';
+  if (c.includes('ram') || c.includes('bộ nhớ') || c.includes('ssd') || c.includes('hdd') || c.includes('ổ cứng')) return 'C';
+  if (
+    c.includes('mainboard') || c.includes('bo mạch') || c.includes('màn hình') ||
+    c.includes('monitor') || c.includes('gear') || c.includes('ngoại vi') ||
+    c.includes('phụ kiện') || c.includes('mạng')
+  ) return 'D';
+  return null;
+}
+
+function isSlotMatchingCategoryClient(slotName, categoryName) {
+  const code = getSlotAisleCodeClient(slotName);
+  if (!code || code === 'SHOWROOM') return true;
+  const expected = getExpectedAisleClient(categoryName);
+  if (!expected) return true;
+  return code === expected;
+}
+
+function getSlotUsedQty(slotName, excludeProductId = null) {
+  return cachedShelfProducts.reduce((sum, p) => {
+    if (excludeProductId && Number(p.product_id) === Number(excludeProductId)) return sum;
+    return (p.shelf_location || '').trim() === slotName ? sum + Number(p.stock_qty || 0) : sum;
+  }, 0);
+}
+
+function getSlotStateClass(prods, cap) {
+  const totalQty = prods.reduce((s, p) => s + Number(p.stock_qty || 0), 0);
+  if (totalQty >= cap) return { cls: 'slot-full', totalQty, label: 'Đã đầy' };
+  if (totalQty / cap >= 0.8) return { cls: 'slot-near-full', totalQty, label: 'Gần đầy' };
+  const hasOut = prods.some((p) => Number(p.stock_qty) === 0);
+  const hasLow = prods.some((p) => Number(p.stock_qty) <= Number(p.min_stock));
+  if (hasOut) return { cls: 'slot-out', totalQty, label: 'Hết hàng' };
+  if (hasLow) return { cls: 'slot-low', totalQty, label: 'Sắp hết' };
+  return { cls: 'slot-ok', totalQty, label: 'An toàn' };
+}
+
 async function renderInventoryTab(q = '', status = 'all') {
   const canConfirmWh = ['Admin', 'ThuKho'].includes(currentUser.role);
   const canStocktake = ['Admin', 'KeToan', 'ThuKho'].includes(currentUser.role);
@@ -3662,15 +3809,14 @@ function renderWarehouseRackCard(aisle, slotMap, qLower) {
             );
           const hlClass = isMatch ? 'slot-highlight' : '';
 
+          const cap = getSlotCapacityClient(slotName);
           if (prods.length === 0) {
-            return `<div class="wh-bin-cell slot-empty ${hlClass}" onclick="openShelfSlotModal('${slotName}')" title="${slotName} (Ô trống — bấm để xếp hàng)">${binCode}</div>`;
+            return `<div class="wh-bin-cell slot-empty ${hlClass}" onclick="openShelfSlotModal('${slotName}')" title="${slotName} (Ô trống · tối đa ${cap} SP)">${binCode}<span class="wh-bin-cap">0/${cap}</span></div>`;
           }
-          const hasOut = prods.some((p) => p.stock_qty === 0);
-          const hasLow = prods.some((p) => p.stock_qty <= p.min_stock);
-          const cls = hasOut ? 'slot-out' : hasLow ? 'slot-low' : 'slot-ok';
-          const tip = `${slotName}: ` + prods.map((p) => `${p.sku} (${p.stock_qty})`).join(', ');
+          const st = getSlotStateClass(prods, cap);
+          const tip = `${slotName} [${st.label} · ${st.totalQty}/${cap} SP]: ` + prods.map((p) => `${p.sku} (${p.stock_qty})`).join(', ');
 
-          return `<div class="wh-bin-cell ${cls} ${hlClass}" onclick="openShelfSlotModal('${slotName}')" title="${tip}">${binCode}</div>`;
+          return `<div class="wh-bin-cell ${st.cls} ${hlClass}" onclick="openShelfSlotModal('${slotName}')" title="${tip}">${binCode}<span class="wh-bin-cap">${st.totalQty}/${cap}</span></div>`;
         })
         .join('');
 
@@ -3705,14 +3851,13 @@ function renderShowroomDisplayCard(aisle, slotMap, qLower) {
       const hlClass = isMatch ? 'slot-highlight' : '';
       const shortLabel = slotName.replace('Trưng bày - ', '');
 
+      const cap = getSlotCapacityClient(slotName);
       if (prods.length === 0) {
-        return `<div class="wh-bin-cell slot-empty ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${slotName} (Ô trống — bấm để xếp hàng)">${shortLabel}</div>`;
+        return `<div class="wh-bin-cell slot-empty ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${slotName} (Ô trống · tối đa ${cap} SP)">${shortLabel}<span class="wh-bin-cap">0/${cap}</span></div>`;
       }
-      const hasOut = prods.some((p) => p.stock_qty === 0);
-      const hasLow = prods.some((p) => p.stock_qty <= p.min_stock);
-      const cls = hasOut ? 'slot-out' : hasLow ? 'slot-low' : 'slot-ok';
-      const tip = `${slotName}: ` + prods.map((p) => `${p.sku} (${p.stock_qty})`).join(', ');
-      return `<div class="wh-bin-cell ${cls} ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${tip}">${shortLabel}<br/><small style="font-weight:500;opacity:0.85;">(${prods.length} mã)</small></div>`;
+      const st = getSlotStateClass(prods, cap);
+      const tip = `${slotName} [${st.label} · ${st.totalQty}/${cap} SP]: ` + prods.map((p) => `${p.sku} (${p.stock_qty})`).join(', ');
+      return `<div class="wh-bin-cell ${st.cls} ${hlClass}" style="padding:8px 6px; font-size:11.5px; line-height:1.3;" onclick="openShelfSlotModal('${slotName}')" title="${tip}">${shortLabel}<span class="wh-bin-cap">${st.totalQty}/${cap} (${prods.length} mã)</span></div>`;
     })
     .join('');
 
@@ -3782,10 +3927,12 @@ async function openWarehouseMapModal(highlightQuery = '') {
     `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
       <input type="text" id="whMapSearch" class="form-control" style="max-width:320px;" placeholder="Tìm nhanh SKU / tên linh kiện để phát sáng ô kệ..." value="${highlightQuery}" oninput="renderWarehouseFloorplan(this.value)" />
-      <div class="shelf-legend">
-        <span><i class="legend-dot" style="background:#16a34a;"></i>Tồn an toàn</span>
+      <div class="shelf-legend" style="flex-wrap:wrap; gap:8px;">
+        <span><i class="legend-dot" style="background:#16a34a;"></i>An toàn</span>
         <span><i class="legend-dot" style="background:#d97706;"></i>Sắp hết</span>
         <span><i class="legend-dot" style="background:#dc2626;"></i>Hết hàng</span>
+        <span><i class="legend-dot" style="background:#ea580c;"></i>Gần đầy (≥80%)</span>
+        <span><i class="legend-dot" style="background:#7e22ce;"></i>Đã đầy (100%)</span>
         <span><i class="legend-dot" style="background:#cbd5e1;"></i>Ô trống</span>
       </div>
     </div>
@@ -3878,15 +4025,31 @@ function filterAssignProdSelect(q) {
     : '<option value="" disabled selected>Không tìm thấy sản phẩm phù hợp</option>';
 }
 
+async function sendMoveShelfRequest(payload) {
+  const res = await fetch('/api/inventory/move-shelf', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 409 && data.requireConfirm) {
+    if (confirm(data.warning)) {
+      return sendMoveShelfRequest({ ...payload, force_zone: true });
+    }
+    return null;
+  }
+  if (!res.ok) throw new Error(data.error || 'Lỗi chuyển vị trí kệ.');
+  return data;
+}
+
 async function assignProductToSlot(slotName) {
   const pid = document.getElementById('assignProdSelect').value;
+  if (!pid) return showToast('Vui lòng chọn sản phẩm.', 'error');
   try {
-    await apiFetch('/api/inventory/move-shelf', {
-      method: 'PUT',
-      body: JSON.stringify({ product_id: Number(pid), shelf_location: slotName }),
-    });
+    const out = await sendMoveShelfRequest({ product_id: Number(pid), shelf_location: slotName });
+    if (!out) return;
     closeModal();
-    showToast(`Đã xếp sản phẩm vào ${slotName}!`);
+    showToast(`Đã xếp sản phẩm vào ${slotName} (${out.capacity_used}/${out.capacity_max} SP)!`);
     renderInventoryTab(document.getElementById('invtSearch')?.value || '', document.getElementById('invtStatus')?.value || 'all');
   } catch (err) {
     showToast(err.message, 'error');
@@ -3896,15 +4059,37 @@ async function assignProductToSlot(slotName) {
 function openMoveShelfModal(productId, currentShelf = '') {
   const prod = cachedShelfProducts.find((p) => Number(p.product_id) === Number(productId));
   const allSlots = WAREHOUSE_AISLES.flatMap((a) => a.slots);
+  const catName = prod ? prod.category_name : '';
+  const moveQty = prod ? Number(prod.stock_qty || 0) : 0;
+  const expectedCode = getExpectedAisleClient(catName);
+  const recLabel = expectedCode ? SHELF_ZONE_LABELS[expectedCode] : 'Tất cả dãy';
+
+  const slotOptions = allSlots
+    .map((s) => {
+      const cap = getSlotCapacityClient(s);
+      const used = getSlotUsedQty(s, productId);
+      const remain = Math.max(0, cap - used);
+      const match = isSlotMatchingCategoryClient(s, catName);
+      const fit = used + moveQty <= cap;
+      const tags = [];
+      if (match) tags.push('Đúng khu');
+      else tags.push('Khác khu');
+      tags.push(`${used}/${cap}`);
+      if (!fit) tags.push('Không đủ chỗ');
+      return { s, match, fit, remain, text: `${s} [${tags.join(' · ')}]` };
+    })
+    .sort((a, b) => (b.match - a.match) || (b.fit - a.fit) || (b.remain - a.remain));
+
   openModal(
     `Chuyển vị trí kệ — ${prod ? prod.sku : ''}`,
     `
     <form onsubmit="submitMoveShelf(event, ${productId})">
-      <p style="margin-bottom:12px;"><strong>Sản phẩm:</strong> ${prod ? prod.product_name : ''} (Hiện tại: <code>${currentShelf || 'Chưa có'}</code>)</p>
+      <p style="margin-bottom:6px;"><strong>Sản phẩm:</strong> ${prod ? prod.product_name : ''} (SL: <strong>${moveQty}</strong> · Hiện tại: <code>${currentShelf || 'Chưa có'}</code>)</p>
+      <p style="margin-bottom:12px; font-size:12.5px; color:#0369a1;">Khu vực khuyến nghị: <strong>${recLabel}</strong></p>
       <div class="form-group">
         <label>Chọn vị trí kệ mới *</label>
         <select id="newShelfSelect" class="form-control" required>
-          ${allSlots.map((s) => `<option value="${s}" ${s === currentShelf ? 'selected' : ''}>${s}</option>`).join('')}
+          ${slotOptions.map((o) => `<option value="${o.s}" ${o.s === currentShelf ? 'selected' : ''}>${o.text}</option>`).join('')}
         </select>
       </div>
       <div class="modal-footer">
@@ -3918,12 +4103,13 @@ function openMoveShelfModal(productId, currentShelf = '') {
 async function submitMoveShelf(e, productId) {
   e.preventDefault();
   try {
-    await apiFetch('/api/inventory/move-shelf', {
-      method: 'PUT',
-      body: JSON.stringify({ product_id: productId, shelf_location: document.getElementById('newShelfSelect').value }),
+    const out = await sendMoveShelfRequest({
+      product_id: productId,
+      shelf_location: document.getElementById('newShelfSelect').value,
     });
+    if (!out) return;
     closeModal();
-    showToast('Đã chuyển vị trí kệ thành công!');
+    showToast(`Đã chuyển kệ thành công (${out.capacity_used}/${out.capacity_max} SP)!`);
     renderInventoryTab(document.getElementById('invtSearch')?.value || '', document.getElementById('invtStatus')?.value || 'all');
   } catch (err) {
     showToast(err.message, 'error');
@@ -5227,6 +5413,66 @@ async function printAccountingReport() {
     win.document.close();
   } catch (err) {
     showToast(err.message || 'Không thể xuất bản in báo cáo.', 'error');
+  }
+}
+
+async function renderAuditTab(q = '', mod = 'all') {
+  const dynamic = document.getElementById('tab-dynamic');
+  dynamic.innerHTML = `
+    <div class="panel">
+      <div class="toolbar" style="flex-wrap:wrap; gap:10px;">
+        <div class="search-box">
+          <input type="text" id="auditSearch" class="form-control" placeholder="Tìm theo người dùng, mã chứng từ, nội dung..." value="${q}" onkeydown="if(event.key==='Enter') renderAuditTab(this.value, document.getElementById('auditModule').value)" />
+          <select id="auditModule" class="form-control" style="max-width:190px;" onchange="renderAuditTab(document.getElementById('auditSearch').value, this.value)">
+            <option value="all" ${mod === 'all' ? 'selected' : ''}>Tất cả phân hệ</option>
+            <option value="Tài khoản" ${mod === 'Tài khoản' ? 'selected' : ''}>Tài khoản</option>
+            <option value="Kho" ${mod === 'Kho' ? 'selected' : ''}>Kho</option>
+            <option value="Mua hàng" ${mod === 'Mua hàng' ? 'selected' : ''}>Mua hàng</option>
+            <option value="Bán hàng" ${mod === 'Bán hàng' ? 'selected' : ''}>Bán hàng</option>
+            <option value="Thu - Chi" ${mod === 'Thu - Chi' ? 'selected' : ''}>Thu - Chi</option>
+          </select>
+          <button class="btn btn-outline" onclick="renderAuditTab(document.getElementById('auditSearch').value, document.getElementById('auditModule').value)">Lọc</button>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="renderAuditTab(document.getElementById('auditSearch').value, document.getElementById('auditModule').value)">🔄 Làm mới</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Người thực hiện</th>
+              <th>Vai trò</th>
+              <th>Phân hệ</th>
+              <th>Thao tác</th>
+              <th>Mã tham chiếu</th>
+              <th>Nội dung chi tiết</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody"><tr><td colspan="7">Đang tải...</td></tr></tbody>
+        </table>
+      </div>
+    </div>`;
+
+  try {
+    const logs = await apiFetch(`/api/audit-logs?q=${encodeURIComponent(q)}&module=${encodeURIComponent(mod)}&limit=150`);
+    document.getElementById('auditBody').innerHTML = logs.length
+      ? logs
+          .map(
+            (l) => `
+          <tr>
+            <td style="white-space:nowrap;">${formatDate(l.created_at)}</td>
+            <td><strong>${l.full_name}</strong><br/><small style="color:#64748b;">${l.username}</small></td>
+            <td><span class="role-badge">${l.role}</span></td>
+            <td>${l.module}</td>
+            <td><code>${l.action}</code></td>
+            <td><strong>${l.target_ref || '-'}</strong></td>
+            <td>${l.details || '-'}</td>
+          </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="7">Chưa có nhật ký thao tác nào phù hợp.</td></tr>';
+  } catch (err) {
+    document.getElementById('auditBody').innerHTML = `<tr><td colspan="7" style="color:#dc2626;">${err.message}</td></tr>`;
   }
 }
 

@@ -1,6 +1,7 @@
 const express = require('express');
 const pool = require('../db');
 const { getFundBalances, assertSufficientFundBalance } = require('../utils/funds');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
@@ -130,6 +131,12 @@ router.post('/funds/transfer', requireRole('Admin', 'KeToan'), async (req, res) 
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'TRANSFER_FUND',
+      target_ref: `${outNo} / ${inNo}`,
+      details: `Chuyển quỹ nội bộ ${amt.toLocaleString('vi-VN')} ₫ (${routeLabel})`,
+    });
     res.status(201).json({
       message: `Đã chuyển quỹ ${amt.toLocaleString('vi-VN')} ₫ (${routeLabel}) thành công!`,
       out_no: outNo,
@@ -182,6 +189,12 @@ router.post('/payments', requireRole('Admin', 'KeToan'), async (req, res) => {
       [payNo, payment_type, category, req.session.user.user_id, amt, method, (notes || '').trim()]
     );
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: payment_type === 'Thu' ? 'CREATE_RECEIPT' : 'CREATE_PAYMENT',
+      target_ref: payNo,
+      details: `Lập phiếu ${payment_type} (${category}) số tiền ${amt.toLocaleString('vi-VN')} ₫${notes ? ' — ' + notes.trim() : ''}`,
+    });
     res.status(201).json(result.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK');
@@ -425,6 +438,36 @@ router.get('/reports', requireRole('Admin', 'KeToan'), async (req, res) => {
   } catch (err) {
     console.error('Reports error:', err);
     res.status(500).json({ error: 'Lỗi tổng hợp báo cáo thống kê.' });
+  }
+});
+
+// ============================================================================
+// 4. NHẬT KÝ THAO TÁC NGƯỜI DÙNG (AUDIT LOGS - CHỈ ADMIN)
+// ============================================================================
+router.get('/audit-logs', requireRole('Admin'), async (req, res) => {
+  try {
+    const q = `%${(req.query.q || '').trim()}%`;
+    const mod = (req.query.module || '').trim();
+    const limit = Math.min(300, Math.max(20, Number(req.query.limit) || 100));
+
+    const params = [q];
+    let sql = `
+      SELECT log_id, user_id, username, full_name, role, module, action, target_ref, details, created_at
+      FROM audit_logs
+      WHERE (username ILIKE $1 OR full_name ILIKE $1 OR COALESCE(target_ref, '') ILIKE $1 OR COALESCE(details, '') ILIKE $1 OR action ILIKE $1)
+    `;
+    if (mod && mod !== 'all') {
+      params.push(mod);
+      sql += ` AND module = $${params.length}`;
+    }
+    params.push(limit);
+    sql += ` ORDER BY created_at DESC, log_id DESC LIMIT $${params.length}`;
+
+    const result = await pool.query(sql, params);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Audit logs error:', err);
+    res.status(500).json({ error: 'Lỗi tải nhật ký thao tác.' });
   }
 });
 

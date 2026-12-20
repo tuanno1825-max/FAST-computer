@@ -831,6 +831,26 @@ th {
   font-weight: 500;
 }
 
+.wh-bin-cell.slot-near-full {
+  background: #ffedd5;
+  border-color: #ea580c;
+  color: #9a3412;
+}
+
+.wh-bin-cell.slot-full {
+  background: #f3e8ff;
+  border-color: #7e22ce;
+  color: #581c87;
+}
+
+.wh-bin-cap {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.88;
+  margin-top: 2px;
+}
+
 .wh-bin-cell.slot-highlight {
   outline: 3px solid #2563eb;
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);

@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
 const { assertSufficientFundBalance } = require('../utils/funds');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
@@ -565,6 +566,12 @@ router.post('/customers/:id/collect-debt', requireRole('Admin', 'KeToan', 'BanHa
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'COLLECT_CUSTOMER_DEBT',
+      target_ref: payNo,
+      details: `Thu nợ KH "${cust.customer_name}": ${amount.toLocaleString('vi-VN')} ₫ (còn nợ ${(currentDebt - amount).toLocaleString('vi-VN')} ₫)`,
+    });
     res.json({ message: 'Đã thu nợ thành công!', remaining_debt: currentDebt - amount });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -804,6 +811,12 @@ router.post('/suppliers/:id/pay-debt', requireRole('Admin', 'KeToan'), async (re
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'PAY_SUPPLIER_DEBT',
+      target_ref: payNo,
+      details: `Trả nợ NCC "${sup.supplier_name}": ${amount.toLocaleString('vi-VN')} ₫ (còn nợ ${(currentPayable - amount).toLocaleString('vi-VN')} ₫)`,
+    });
     res.json({ message: 'Đã lập Phiếu Chi trả nợ thành công!', remaining_payable: currentPayable - amount });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -923,6 +936,12 @@ router.post('/users/:id/reset-password', requireRole('Admin'), async (req, res) 
       [hash, req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    logAudit(req, {
+      module: 'Tài khoản',
+      action: 'RESET_PASSWORD',
+      target_ref: result.rows[0].username,
+      details: `Admin đặt lại mật khẩu cho tài khoản "${result.rows[0].username}"`,
+    });
     res.json({ message: `Đã đặt lại mật khẩu cho "${result.rows[0].username}" thành "${newPass}".` });
   } catch (err) {
     res.status(500).json({ error: 'Lỗi đặt lại mật khẩu.' });
@@ -942,6 +961,12 @@ router.post('/users/:id/toggle-active', requireRole('Admin'), async (req, res) =
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
     const u = result.rows[0];
+    logAudit(req, {
+      module: 'Tài khoản',
+      action: u.is_active ? 'UNLOCK_USER' : 'LOCK_USER',
+      target_ref: u.username,
+      details: `Admin ${u.is_active ? 'mở khóa' : 'khóa'} tài khoản "${u.username}"`,
+    });
     res.json({ message: `Đã ${u.is_active ? 'mở khóa' : 'khóa'} tài khoản "${u.username}".` });
   } catch (err) {
     res.status(500).json({ error: 'Lỗi thay đổi trạng thái tài khoản.' });

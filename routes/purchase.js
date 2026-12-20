@@ -1,6 +1,12 @@
 const express = require('express');
 const pool = require('../db');
 const { assertSufficientFundBalance } = require('../utils/funds');
+const {
+  getSlotCapacity,
+  isSlotMatchingCategory,
+  getZoneRecommendationText,
+} = require('../utils/shelfRules');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
@@ -114,9 +120,10 @@ router.get('/:id', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) =>
 
     const [details, serials] = await Promise.all([
       pool.query(
-        `SELECT pd.*, p.sku, p.product_name, p.unit, p.shelf_location
+        `SELECT pd.*, p.sku, p.product_name, p.unit, p.shelf_location, c.category_name
          FROM purchase_details pd
          JOIN products p ON pd.product_id = p.product_id
+         JOIN categories c ON p.category_id = c.category_id
          WHERE pd.receipt_id = $1`,
         [req.params.id]
       ),
@@ -215,6 +222,12 @@ router.post('/', requireRole('Admin', 'KeToan', 'ThuKho'), async (req, res) => {
     }
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Mua hàng',
+      action: 'CREATE_PURCHASE',
+      target_ref: receipt.receipt_no,
+      details: `Lập phiếu nhập (${receipt.warehouse_status}) tổng ${Number(receipt.total_amount).toLocaleString('vi-VN')} ₫`,
+    });
     res.status(201).json(receipt);
   } catch (err) {
     await client.query('ROLLBACK');
@@ -259,6 +272,12 @@ router.post('/:id/approve-request', requireRole('Admin', 'KeToan'), async (req, 
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Mua hàng',
+      action: 'APPROVE_PURCHASE',
+      target_ref: rec.receipt_no,
+      details: `Duyệt yêu cầu nhập hàng (ChoDuyet → ChoNhapKho)`,
+    });
     res.json({ message: `Đã duyệt đặt hàng phiếu ${rec.receipt_no}! Chuyển sang Chờ Thủ kho kiểm đếm nhập kho trước khi thanh toán.` });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -287,6 +306,12 @@ router.post('/:id/reject-request', requireRole('Admin', 'KeToan', 'ThuKho'), asy
     await client.query('DELETE FROM warranty_serials WHERE receipt_id = $1', [rec.receipt_id]);
     await client.query('DELETE FROM purchase_receipts WHERE receipt_id = $1', [rec.receipt_id]);
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Mua hàng',
+      action: 'REJECT_PURCHASE',
+      target_ref: rec.receipt_no,
+      details: `Hủy / từ chối phiếu yêu cầu nhập hàng`,
+    });
     res.json({ message: `Đã hủy phiếu yêu cầu nhập hàng ${rec.receipt_no}.` });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -363,6 +388,63 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
     if (defectCount > 0 && !defectReason) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Vui lòng nhập lý do chênh lệch / hàng lỗi khi số lượng thực nhận ít hơn số lượng đặt.' });
+    }
+
+    // Kiểm tra sức chứa tối đa của từng ô kệ & cảnh báo phân khu loại hàng
+    const forceZone = Boolean(req.body?.force_zone);
+    const allProdRes = await client.query(
+      `SELECT p.product_id, p.sku, p.product_name, p.stock_qty, p.shelf_location, c.category_name
+       FROM products p
+       JOIN categories c ON p.category_id = c.category_id`
+    );
+    const prodInfoMap = new Map(allProdRes.rows.map((p) => [Number(p.product_id), p]));
+    const slotTotals = new Map();
+    for (const p of allProdRes.rows) {
+      const sl = String(p.shelf_location || '').trim();
+      if (!sl) continue;
+      slotTotals.set(sl, (slotTotals.get(sl) || 0) + Number(p.stock_qty || 0));
+    }
+
+    const zoneWarnings = [];
+    for (const d of processedDetails) {
+      if (d.recvQty <= 0) continue;
+      const pid = Number(d.product_id);
+      const pInfo = prodInfoMap.get(pid);
+      if (!pInfo) continue;
+      const oldShelf = String(pInfo.shelf_location || '').trim();
+      const targetShelf = shelfMap.get(pid) || oldShelf;
+      if (!targetShelf) continue;
+
+      const cap = getSlotCapacity(targetShelf);
+      let usedAtTarget = slotTotals.get(targetShelf) || 0;
+      if (oldShelf && oldShelf !== targetShelf) {
+        slotTotals.set(oldShelf, Math.max(0, (slotTotals.get(oldShelf) || 0) - Number(pInfo.stock_qty || 0)));
+        usedAtTarget += Number(pInfo.stock_qty || 0);
+      }
+      const nextUsed = usedAtTarget + d.recvQty;
+      if (nextUsed > cap) {
+        const remain = Math.max(0, cap - usedAtTarget);
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Ô "${targetShelf}" vượt quá sức chứa tối đa (${cap} SP)! Hiện còn trống ${remain} chỗ nhưng sắp xếp thêm "${pInfo.sku}" (${d.recvQty} SP). Vui lòng chọn ô kệ khác.`,
+        });
+      }
+      slotTotals.set(targetShelf, nextUsed);
+      pInfo.shelf_location = targetShelf;
+      pInfo.stock_qty = Number(pInfo.stock_qty || 0) + d.recvQty;
+
+      if (!forceZone && !isSlotMatchingCategory(targetShelf, pInfo.category_name)) {
+        const recZone = getZoneRecommendationText(pInfo.category_name);
+        zoneWarnings.push(`"${pInfo.sku}" (${pInfo.category_name}) → nên xếp tại ${recZone}`);
+      }
+    }
+
+    if (zoneWarnings.length > 0 && !forceZone) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        requireConfirm: true,
+        warning: `Có sản phẩm xếp khác khu vực kệ khuyến nghị:\n- ${zoneWarnings.join('\n- ')}\nBạn vẫn muốn xác nhận nhập kho vào các ô này?`,
+      });
     }
 
     for (const d of processedDetails) {
@@ -457,6 +539,12 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       [actualTotal, finalPaid, finalNotes, rec.receipt_id]
     );
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Mua hàng',
+      action: 'CONFIRM_WAREHOUSE',
+      target_ref: rec.receipt_no,
+      details: `Xác nhận nhập kho ${totalReceived}/${totalOrdered} SP (giá trị ${actualTotal.toLocaleString('vi-VN')} ₫)${defectCount > 0 ? ' — lệch ' + defectCount + ' SP' : ''}`,
+    });
     res.json({
       message:
         totalReceived === 0
@@ -533,6 +621,12 @@ router.post('/:id/pay', requireRole('Admin', 'KeToan'), async (req, res) => {
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'PAY_PURCHASE',
+      target_ref: `${payNo} / ${rec.receipt_no}`,
+      details: `Trả nợ phiếu nhập ${rec.receipt_no}: ${amount.toLocaleString('vi-VN')} ₫ (${paymentMethod})`,
+    });
     res.json({
       message: `Đã lập phiếu chi ${payNo} trả ${amount.toLocaleString('vi-VN')} ₫ cho phiếu nhập ${rec.receipt_no}.`,
       payment_no: payNo,

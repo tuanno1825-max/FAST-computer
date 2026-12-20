@@ -1,6 +1,7 @@
 const express = require('express');
 const pool = require('../db');
 const { assertSufficientFundBalance } = require('../utils/funds');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
@@ -410,6 +411,12 @@ router.post('/', requireRole('Admin', 'KeToan', 'BanHang'), async (req, res) => 
     }
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Bán hàng',
+      action: 'CREATE_INVOICE',
+      target_ref: invoice.invoice_no,
+      details: `Lập hóa đơn bán (${invoice.sales_channel}) tổng ${Number(invoice.total_amount).toLocaleString('vi-VN')} ₫ — đã thu ${Number(invoice.paid_amount).toLocaleString('vi-VN')} ₫`,
+    });
     res.status(201).json(invoice);
   } catch (err) {
     await client.query('ROLLBACK');
@@ -561,6 +568,12 @@ router.post('/:id/confirm-return', requireRole('Admin', 'ThuKho'), async (req, r
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Bán hàng',
+      action: 'CONFIRM_RETURN',
+      target_ref: inv.invoice_no,
+      details: `Thủ kho kiểm nhận trả hàng RMA: ${whLabel}`,
+    });
     res.json({ message: `${whLabel} cho hóa đơn ${inv.invoice_no}!`, invoice: updated.rows[0] });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -616,6 +629,12 @@ router.post('/:id/refund', requireRole('Admin', 'KeToan'), async (req, res) => {
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'REFUND_INVOICE',
+      target_ref: `${payNo} / ${inv.invoice_no}`,
+      details: `Hoàn tiền trả hàng hóa đơn ${inv.invoice_no}: ${amount.toLocaleString('vi-VN')} ₫`,
+    });
     res.json({ message: `Đã lập Phiếu chi hoàn tiền ${payNo} thành công!`, payment_no: payNo });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -882,6 +901,12 @@ router.post('/:id/collect', requireRole('Admin', 'BanHang', 'KeToan'), async (re
     );
 
     await client.query('COMMIT');
+    logAudit(req, {
+      module: 'Thu - Chi',
+      action: 'COLLECT_INVOICE',
+      target_ref: `${payNo} / ${inv.invoice_no}`,
+      details: `Thu tiền / thu nợ hóa đơn ${inv.invoice_no}: ${Number(amount).toLocaleString('vi-VN')} ₫`,
+    });
     res.json({
       message:
         newStatus === 'ChoGiaoHang'

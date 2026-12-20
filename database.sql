@@ -1,6 +1,6 @@
 -- ============================================================================
 -- HỆ THỐNG QUẢN LÝ CỬA HÀNG LINH KIỆN MÁY TÍNH & KẾ TOÁN FAST COMPUTER (SME)
--- Script khởi tạo Cơ sở dữ liệu chuẩn PostgreSQL (12 bảng - Chuẩn 3NF)
+-- Script khởi tạo Cơ sở dữ liệu chuẩn PostgreSQL (15 bảng - Chuẩn 3NF)
 -- Đáp ứng yêu cầu Trình 2: Khóa chính, Khóa ngoại, Ràng buộc CHECK/UNIQUE/NOT NULL
 -- ============================================================================
 
@@ -16,7 +16,24 @@ DROP TABLE IF EXISTS products CASCADE;
 DROP TABLE IF EXISTS customers CASCADE;
 DROP TABLE IF EXISTS suppliers CASCADE;
 DROP TABLE IF EXISTS categories CASCADE;
+DROP TABLE IF EXISTS audit_logs CASCADE;
+DROP TABLE IF EXISTS fund_accounts CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
+DROP TABLE IF EXISTS roles CASCADE;
+
+-- 0. Bảng Vai trò / Phân quyền (Roles)
+CREATE TABLE roles (
+    role_code   VARCHAR(20) PRIMARY KEY,
+    role_name   VARCHAR(100) NOT NULL,
+    description TEXT,
+    created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO roles (role_code, role_name, description) VALUES
+('Admin', 'Quản trị hệ thống', 'Toàn quyền quản lý hệ thống, tài khoản, phân quyền, danh mục, nghiệp vụ và báo cáo'),
+('KeToan', 'Kế toán', 'Quản lý thu - chi, công nợ khách hàng/NCC, duyệt phiếu nhập, báo cáo tài chính'),
+('BanHang', 'Nhân viên bán hàng', 'Lập hóa đơn bán hàng, quản lý khách hàng, thu tiền bán hàng và theo dõi bảo hành'),
+('ThuKho', 'Thủ kho', 'Xác nhận nhập/xuất kho, quản lý vị trí ô kệ, kiểm kê và điều chỉnh tồn kho');
 
 -- 1. Bảng Người dùng / Nhân viên & Phân quyền (Users)
 CREATE TABLE users (
@@ -28,7 +45,8 @@ CREATE TABLE users (
     phone         VARCHAR(20),
     is_active     BOOLEAN NOT NULL DEFAULT TRUE,
     last_login    TIMESTAMP,
-    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_users_role FOREIGN KEY (role) REFERENCES roles(role_code) ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 -- 2. Bảng Loại linh kiện (Categories)
@@ -207,6 +225,20 @@ CREATE TABLE fund_accounts (
 INSERT INTO fund_accounts (fund_code, fund_name, opening_balance) VALUES
 ('TK111', 'Tiền mặt (TK 111)', 50000000),
 ('TK112', 'Tiền gửi không kỳ hạn (TK 112)', 500000000);
+
+-- 14. Bảng Nhật ký thao tác người dùng (AuditLogs - kiểm soát nội bộ)
+CREATE TABLE audit_logs (
+    log_id     SERIAL PRIMARY KEY,
+    user_id    INT,
+    username   VARCHAR(50) NOT NULL,
+    full_name  VARCHAR(100) NOT NULL,
+    role       VARCHAR(20) NOT NULL,
+    module     VARCHAR(50) NOT NULL,
+    action     VARCHAR(50) NOT NULL,
+    target_ref VARCHAR(80),
+    details    TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
 -- ============================================================================
 -- DỮ LIỆU MẪU KHỞI TẠO (5 thành viên nhóm - Mật khẩu mặc định: 123456)

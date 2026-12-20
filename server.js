@@ -10,6 +10,7 @@ const purchaseRoutes = require('./routes/purchase');
 const salesRoutes = require('./routes/sales');
 const inventoryRoutes = require('./routes/inventory');
 const extraRoutes = require('./routes/extra');
+const { logAudit } = require('./utils/audit');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -144,6 +145,13 @@ app.post('/api/auth/login', async (req, res) => {
       role: user.role,
     };
 
+    logAudit(req, {
+      module: 'Tài khoản',
+      action: 'LOGIN',
+      target_ref: user.username,
+      details: `Đăng nhập hệ thống (${user.role})`,
+    });
+
     res.json({ message: 'Đăng nhập thành công!', user: req.session.user });
   } catch (err) {
     console.error('Login error:', err);
@@ -162,6 +170,52 @@ app.get('/api/auth/me', (req, res) => {
     return res.status(401).json({ error: 'Chưa đăng nhập' });
   }
   res.json({ user: req.session.user });
+});
+
+app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+  try {
+    const { current_password, new_password, confirm_password } = req.body;
+    if (!current_password || !new_password) {
+      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.' });
+    }
+    if (String(new_password).length < 6) {
+      return res.status(400).json({ error: 'Mật khẩu mới phải có tối thiểu 6 ký tự.' });
+    }
+    if (confirm_password !== undefined && new_password !== confirm_password) {
+      return res.status(400).json({ error: 'Mật khẩu xác nhận không khớp.' });
+    }
+    if (current_password === new_password) {
+      return res.status(400).json({ error: 'Mật khẩu mới phải khác mật khẩu hiện tại.' });
+    }
+
+    const r = await pool.query('SELECT user_id, password_hash FROM users WHERE user_id = $1', [
+      req.session.user.user_id,
+    ]);
+    if (r.rows.length === 0) {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    }
+
+    const ok = await bcrypt.compare(current_password, r.rows[0].password_hash);
+    if (!ok) {
+      return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng.' });
+    }
+
+    const newHash = await bcrypt.hash(new_password, 10);
+    await pool.query('UPDATE users SET password_hash = $1 WHERE user_id = $2', [
+      newHash,
+      req.session.user.user_id,
+    ]);
+    logAudit(req, {
+      module: 'Tài khoản',
+      action: 'CHANGE_PASSWORD',
+      target_ref: req.session.user.username,
+      details: 'Người dùng tự đổi mật khẩu cá nhân',
+    });
+    res.json({ message: 'Đổi mật khẩu thành công!' });
+  } catch (err) {
+    console.error('Change password error:', err);
+    res.status(500).json({ error: 'Không thể đổi mật khẩu.' });
+  }
 });
 
 // ============================================================================
@@ -518,6 +572,49 @@ app.post('/api/shop/orders/:id/notify-transfer', async (req, res) => {
 // Tự động cập nhật cấu trúc bảng hóa đơn cho DB cũ (thêm kênh bán & trạng thái giao hàng Online)
 async function ensureSchemaMigrations() {
   try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        log_id     SERIAL PRIMARY KEY,
+        user_id    INT,
+        username   VARCHAR(50) NOT NULL,
+        full_name  VARCHAR(100) NOT NULL,
+        role       VARCHAR(20) NOT NULL,
+        module     VARCHAR(50) NOT NULL,
+        action     VARCHAR(50) NOT NULL,
+        target_ref VARCHAR(80),
+        details    TEXT,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS roles (
+        role_code   VARCHAR(20) PRIMARY KEY,
+        role_name   VARCHAR(100) NOT NULL,
+        description TEXT,
+        created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT INTO roles (role_code, role_name, description) VALUES
+      ('Admin', 'Quản trị hệ thống', 'Toàn quyền quản lý hệ thống, tài khoản, phân quyền, danh mục, nghiệp vụ và báo cáo'),
+      ('KeToan', 'Kế toán', 'Quản lý thu - chi, công nợ khách hàng/NCC, duyệt phiếu nhập, báo cáo tài chính'),
+      ('BanHang', 'Nhân viên bán hàng', 'Lập hóa đơn bán hàng, quản lý khách hàng, thu tiền bán hàng và theo dõi bảo hành'),
+      ('ThuKho', 'Thủ kho', 'Xác nhận nhập/xuất kho, quản lý vị trí ô kệ, kiểm kê và điều chỉnh tồn kho')
+      ON CONFLICT (role_code) DO NOTHING
+    `);
+    await pool.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'users'::regclass AND conname = 'fk_users_role'
+        ) THEN
+          ALTER TABLE users
+          ADD CONSTRAINT fk_users_role
+          FOREIGN KEY (role) REFERENCES roles(role_code) ON UPDATE CASCADE ON DELETE RESTRICT;
+        END IF;
+      END $$;
+    `);
     await pool.query(`
       ALTER TABLE customers
       ALTER COLUMN credit_limit SET DEFAULT 0
