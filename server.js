@@ -573,6 +573,42 @@ app.post('/api/shop/orders/:id/notify-transfer', async (req, res) => {
 async function ensureSchemaMigrations() {
   try {
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS product_shelf_stocks (
+        stock_id       SERIAL PRIMARY KEY,
+        product_id     INT NOT NULL REFERENCES products(product_id) ON UPDATE CASCADE ON DELETE CASCADE,
+        shelf_location VARCHAR(50) NOT NULL,
+        qty            INT NOT NULL DEFAULT 0 CHECK (qty >= 0),
+        updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (product_id, shelf_location)
+      )
+    `);
+    await pool.query(`
+      ALTER TABLE warranty_serials
+      ADD COLUMN IF NOT EXISTS shelf_location VARCHAR(50)
+    `);
+    // Seed dữ liệu ban đầu cho các sản phẩm chưa có dòng trong product_shelf_stocks
+    await pool.query(`
+      INSERT INTO product_shelf_stocks (product_id, shelf_location, qty)
+      SELECT p.product_id, TRIM(p.shelf_location), p.stock_qty
+      FROM products p
+      WHERE COALESCE(TRIM(p.shelf_location), '') <> ''
+        AND p.stock_qty > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM product_shelf_stocks pss WHERE pss.product_id = p.product_id
+        )
+      ON CONFLICT (product_id, shelf_location) DO NOTHING
+    `);
+    // Đồng bộ shelf_location cho các Serial đang TrongKho chưa gắn vị trí kệ
+    await pool.query(`
+      UPDATE warranty_serials ws
+      SET shelf_location = TRIM(p.shelf_location)
+      FROM products p
+      WHERE ws.product_id = p.product_id
+        AND ws.status = 'TrongKho'
+        AND COALESCE(TRIM(ws.shelf_location), '') = ''
+        AND COALESCE(TRIM(p.shelf_location), '') <> ''
+    `);
+    await pool.query(`
       CREATE TABLE IF NOT EXISTS audit_logs (
         log_id     SERIAL PRIMARY KEY,
         user_id    INT,

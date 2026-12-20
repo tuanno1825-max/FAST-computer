@@ -1,4 +1,4 @@
-# Bộ sơ đồ UML & Thiết kế hệ thống — FAST Computer (SME)
+# Bộ 18 sơ đồ UML & Thiết kế hệ thống — FAST Computer (SME)
 
 Tất cả sơ đồ được vẽ bằng **draw.io** (thuần đen – trắng, chuẩn học thuật theo giáo trình *Phân tích thiết kế hệ thống thông tin*). Thầy/cô có thể xem trực tiếp ảnh `.png` ngay trên GitHub hoặc tải file `.drawio` về mở bằng ứng dụng draw.io / [app.diagrams.net](https://app.diagrams.net).
 
@@ -66,13 +66,41 @@ Tất cả sơ đồ được vẽ bằng **draw.io** (thuần đen – trắng,
 
 ---
 
+## Chương 2 — Biểu đồ Lớp & Biểu đồ Tuần tự (UML)
+### Hình 2.11. Biểu đồ lớp phân tích đầy đủ (16 lớp)
+- File gốc: [`12_class_diagram_16.drawio`](./12_class_diagram_16.drawio)
+
+![Biểu đồ lớp 16 lớp](./12_class_diagram_16.png)
+
+### Hình 2.12. Biểu đồ tuần tự — Đăng nhập (UC01)
+- File gốc: [`13_seq_dang_nhap.drawio`](./13_seq_dang_nhap.drawio)
+
+![Sequence Đăng nhập](./13_seq_dang_nhap.png)
+
+### Hình 2.13. Biểu đồ tuần tự — Lập & xác nhận nhập kho (UC10 / UC12)
+- File gốc: [`14_seq_nhap_kho.drawio`](./14_seq_nhap_kho.drawio)
+
+![Sequence Nhập kho](./14_seq_nhap_kho.png)
+
+### Hình 2.14. Biểu đồ tuần tự — Lập hóa đơn bán hàng (UC13)
+- File gốc: [`15_seq_ban_hang.drawio`](./15_seq_ban_hang.drawio)
+
+![Sequence Bán hàng](./15_seq_ban_hang.png)
+
+### Hình 2.15. Biểu đồ tuần tự — Chuyển kệ theo số lượng & chọn Serial (UC21)
+- File gốc: [`16_seq_chuyen_ke_sn.drawio`](./16_seq_chuyen_ke_sn.drawio)
+
+![Sequence Chuyển kệ S/N](./16_seq_chuyen_ke_sn.png)
+
+---
+
 ## Chương 3 — Thiết kế hệ thống & Cơ sở dữ liệu
 ### Hình 3.1. Kiến trúc hệ thống 3 lớp
 - File gốc: [`06_kien_truc_he_thong.drawio`](./06_kien_truc_he_thong.drawio)
 
 ![Kiến trúc hệ thống](./06_kien_truc_he_thong.png)
 
-### Hình 3.2. Sơ đồ ERD 14 bảng (chuẩn Crow's Foot)
-- File gốc: [`07_erd_14_bang_uml.drawio`](./07_erd_14_bang_uml.drawio)
+### Hình 3.2. Sơ đồ ERD 16 bảng (chuẩn Crow's Foot)
+- File gốc: [`07_erd_16_bang_uml.drawio`](./07_erd_16_bang_uml.drawio)
 
-![ERD 14 bảng](./07_erd_14_bang_uml.png)
+![ERD 16 bảng](./07_erd_16_bang_uml.png)

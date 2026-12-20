@@ -390,7 +390,7 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       return res.status(400).json({ error: 'Vui lòng nhập lý do chênh lệch / hàng lỗi khi số lượng thực nhận ít hơn số lượng đặt.' });
     }
 
-    // Kiểm tra sức chứa tối đa của từng ô kệ & cảnh báo phân khu loại hàng
+    // Kiểm tra sức chứa tối đa của từng ô kệ (CHỈ cộng thêm số lượng mới nhập recvQty vào ô đích!)
     const forceZone = Boolean(req.body?.force_zone);
     const allProdRes = await client.query(
       `SELECT p.product_id, p.sku, p.product_name, p.stock_qty, p.shelf_location, c.category_name
@@ -398,12 +398,10 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
        JOIN categories c ON p.category_id = c.category_id`
     );
     const prodInfoMap = new Map(allProdRes.rows.map((p) => [Number(p.product_id), p]));
-    const slotTotals = new Map();
-    for (const p of allProdRes.rows) {
-      const sl = String(p.shelf_location || '').trim();
-      if (!sl) continue;
-      slotTotals.set(sl, (slotTotals.get(sl) || 0) + Number(p.stock_qty || 0));
-    }
+    const slotRes = await client.query(
+      'SELECT shelf_location, COALESCE(SUM(qty), 0)::INT AS used_qty FROM product_shelf_stocks GROUP BY shelf_location'
+    );
+    const slotTotals = new Map(slotRes.rows.map((r) => [String(r.shelf_location).trim(), Number(r.used_qty || 0)]));
 
     const zoneWarnings = [];
     for (const d of processedDetails) {
@@ -411,16 +409,11 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
       const pid = Number(d.product_id);
       const pInfo = prodInfoMap.get(pid);
       if (!pInfo) continue;
-      const oldShelf = String(pInfo.shelf_location || '').trim();
-      const targetShelf = shelfMap.get(pid) || oldShelf;
+      const targetShelf = shelfMap.get(pid) || String(pInfo.shelf_location || '').trim();
       if (!targetShelf) continue;
 
       const cap = getSlotCapacity(targetShelf);
-      let usedAtTarget = slotTotals.get(targetShelf) || 0;
-      if (oldShelf && oldShelf !== targetShelf) {
-        slotTotals.set(oldShelf, Math.max(0, (slotTotals.get(oldShelf) || 0) - Number(pInfo.stock_qty || 0)));
-        usedAtTarget += Number(pInfo.stock_qty || 0);
-      }
+      const usedAtTarget = slotTotals.get(targetShelf) || 0;
       const nextUsed = usedAtTarget + d.recvQty;
       if (nextUsed > cap) {
         const remain = Math.max(0, cap - usedAtTarget);
@@ -430,8 +423,6 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
         });
       }
       slotTotals.set(targetShelf, nextUsed);
-      pInfo.shelf_location = targetShelf;
-      pInfo.stock_qty = Number(pInfo.stock_qty || 0) + d.recvQty;
 
       if (!forceZone && !isSlotMatchingCategory(targetShelf, pInfo.category_name)) {
         const recZone = getZoneRecommendationText(pInfo.category_name);
@@ -502,8 +493,25 @@ router.post('/:id/confirm-warehouse', requireRole('Admin', 'ThuKho'), async (req
 
     for (const d of processedDetails) {
       if (d.recvQty > 0) {
-        const assignedShelf = shelfMap.get(Number(d.product_id)) || null;
-        await applyStockAndWeightedCost(client, Number(d.product_id), d.recvQty, d.price, assignedShelf);
+        const pid = Number(d.product_id);
+        const pInfo = prodInfoMap.get(pid);
+        const targetShelf = shelfMap.get(pid) || (pInfo ? String(pInfo.shelf_location || '').trim() : null);
+        // KHÔNG ghi đè shelf_location cũ của products nếu SKU đã có ô kệ chính khác
+        await applyStockAndWeightedCost(client, pid, d.recvQty, d.price, null);
+        if (targetShelf) {
+          await client.query(
+            `INSERT INTO product_shelf_stocks (product_id, shelf_location, qty, updated_at)
+             VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+             ON CONFLICT (product_id, shelf_location)
+             DO UPDATE SET qty = product_shelf_stocks.qty + EXCLUDED.qty, updated_at = CURRENT_TIMESTAMP`,
+            [pid, targetShelf, d.recvQty]
+          );
+          await client.query(
+            `UPDATE warranty_serials SET shelf_location = $1
+             WHERE receipt_id = $2 AND product_id = $3 AND COALESCE(TRIM(shelf_location), '') = ''`,
+            [targetShelf, rec.receipt_id, pid]
+          );
+        }
       }
     }
 

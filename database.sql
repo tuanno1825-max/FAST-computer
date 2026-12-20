@@ -1,6 +1,6 @@
 -- ============================================================================
 -- HỆ THỐNG QUẢN LÝ CỬA HÀNG LINH KIỆN MÁY TÍNH & KẾ TOÁN FAST COMPUTER (SME)
--- Script khởi tạo Cơ sở dữ liệu chuẩn PostgreSQL (15 bảng - Chuẩn 3NF)
+-- Script khởi tạo Cơ sở dữ liệu chuẩn PostgreSQL (16 bảng - Chuẩn 3NF)
 -- Đáp ứng yêu cầu Trình 2: Khóa chính, Khóa ngoại, Ràng buộc CHECK/UNIQUE/NOT NULL
 -- ============================================================================
 
@@ -16,6 +16,7 @@ DROP TABLE IF EXISTS products CASCADE;
 DROP TABLE IF EXISTS customers CASCADE;
 DROP TABLE IF EXISTS suppliers CASCADE;
 DROP TABLE IF EXISTS categories CASCADE;
+DROP TABLE IF EXISTS product_shelf_stocks CASCADE;
 DROP TABLE IF EXISTS audit_logs CASCADE;
 DROP TABLE IF EXISTS fund_accounts CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
@@ -225,6 +226,17 @@ CREATE TABLE fund_accounts (
 INSERT INTO fund_accounts (fund_code, fund_name, opening_balance) VALUES
 ('TK111', 'Tiền mặt (TK 111)', 50000000),
 ('TK112', 'Tiền gửi không kỳ hạn (TK 112)', 500000000);
+
+-- 15. Bảng Phân bổ tồn kho theo từng ô kệ (1 SKU có thể nằm ở nhiều ô kệ)
+CREATE TABLE product_shelf_stocks (
+    stock_id       SERIAL PRIMARY KEY,
+    product_id     INT NOT NULL,
+    shelf_location VARCHAR(50) NOT NULL,
+    qty            INT NOT NULL DEFAULT 0 CHECK (qty >= 0),
+    updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (product_id, shelf_location),
+    CONSTRAINT fk_pss_product FOREIGN KEY (product_id) REFERENCES products(product_id) ON UPDATE CASCADE ON DELETE CASCADE
+);
 
 -- 14. Bảng Nhật ký thao tác người dùng (AuditLogs - kiểm soát nội bộ)
 CREATE TABLE audit_logs (

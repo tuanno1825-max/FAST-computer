@@ -211,66 +211,232 @@ router.post('/adjust', requireRole('Admin', 'ThuKho', 'KeToan'), async (req, res
   }
 });
 
-// Chuyển vị trí kệ kho nhanh (Move Shelf) - Kiểm tra sức chứa tối đa & cảnh báo phân khu loại kệ
-router.put('/move-shelf', requireRole('Admin', 'ThuKho'), async (req, res) => {
+// Danh sách tồn kho phân bổ theo từng ô kệ (product_shelf_stocks)
+router.get('/shelf-stocks', requireAuth, async (req, res) => {
   try {
-    const { product_id, shelf_location, force_zone } = req.body;
-    const cleanShelf = String(shelf_location || '').trim();
-    if (!product_id || !cleanShelf) {
-      return res.status(400).json({ error: 'Vui lòng chọn sản phẩm và vị trí kệ mới.' });
+    const result = await pool.query(`
+      SELECT pss.stock_id, pss.product_id, pss.shelf_location, pss.qty,
+             p.sku, p.product_name, p.unit, p.stock_qty AS total_stock_qty,
+             p.min_stock, p.import_price, p.sale_price, c.category_name,
+             (
+               SELECT COUNT(*)::INT FROM warranty_serials ws
+               WHERE ws.product_id = pss.product_id
+                 AND ws.status = 'TrongKho'
+                 AND COALESCE(NULLIF(TRIM(ws.shelf_location), ''), TRIM(p.shelf_location)) = TRIM(pss.shelf_location)
+             ) AS serial_count
+      FROM product_shelf_stocks pss
+      JOIN products p ON pss.product_id = p.product_id
+      JOIN categories c ON p.category_id = c.category_id
+      WHERE pss.qty > 0
+      ORDER BY pss.shelf_location ASC, p.sku ASC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Lỗi tải phân bổ tồn kho theo ô kệ.' });
+  }
+});
+
+// Danh sách mã Serial (TrongKho) đang nằm ở 1 ô kệ cụ thể của 1 sản phẩm
+router.get('/serials-on-shelf', requireAuth, async (req, res) => {
+  try {
+    const productId = Number(req.query.product_id);
+    const shelfLocation = String(req.query.shelf_location || '').trim();
+    if (!productId) {
+      return res.status(400).json({ error: 'Thiếu product_id.' });
+    }
+    const result = await pool.query(
+      `SELECT ws.serial_id, ws.serial_number,
+              COALESCE(NULLIF(TRIM(ws.shelf_location), ''), TRIM(p.shelf_location)) AS shelf_location
+       FROM warranty_serials ws
+       JOIN products p ON ws.product_id = p.product_id
+       WHERE ws.product_id = $1
+         AND ws.status = 'TrongKho'
+         AND ($2 = '' OR COALESCE(NULLIF(TRIM(ws.shelf_location), ''), TRIM(p.shelf_location)) = $2)
+       ORDER BY ws.serial_number ASC`,
+      [productId, shelfLocation]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Lỗi tải danh sách Serial trên ô kệ.' });
+  }
+});
+
+// Chuyển vị trí kệ kho theo số lượng lẻ + bắt buộc chọn mã Serial nếu có (Move Shelf)
+router.put('/move-shelf', requireRole('Admin', 'ThuKho'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const productId = Number(req.body.product_id);
+    const cleanTo = String(req.body.to_shelf || req.body.shelf_location || '').trim();
+    const forceZone = Boolean(req.body.force_zone);
+    const rawSerialIds = Array.isArray(req.body.serial_ids)
+      ? req.body.serial_ids.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0)
+      : [];
+
+    if (!productId || !cleanTo) {
+      return res.status(400).json({ error: 'Vui lòng chọn sản phẩm và vị trí kệ đích.' });
     }
 
-    const prodRes = await pool.query(
+    await client.query('BEGIN');
+
+    const prodRes = await client.query(
       `SELECT p.product_id, p.sku, p.product_name, p.stock_qty, p.shelf_location, c.category_name
        FROM products p
        JOIN categories c ON p.category_id = c.category_id
-       WHERE p.product_id = $1`,
-      [Number(product_id)]
+       WHERE p.product_id = $1 FOR UPDATE`,
+      [productId]
     );
-    if (prodRes.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    if (prodRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    }
     const prod = prodRes.rows[0];
 
-    const cap = getSlotCapacity(cleanShelf);
-    const occRes = await pool.query(
-      'SELECT COALESCE(SUM(stock_qty), 0)::INT AS used_qty FROM products WHERE TRIM(COALESCE(shelf_location, \'\')) = $1 AND product_id <> $2',
-      [cleanShelf, prod.product_id]
+    // Xác định ô nguồn
+    let cleanFrom = String(req.body.from_shelf || '').trim();
+    if (!cleanFrom) {
+      const firstRow = await client.query(
+        'SELECT shelf_location FROM product_shelf_stocks WHERE product_id = $1 AND qty > 0 ORDER BY qty DESC LIMIT 1',
+        [productId]
+      );
+      cleanFrom = firstRow.rows[0]?.shelf_location || String(prod.shelf_location || '').trim();
+    }
+    if (!cleanFrom) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Sản phẩm chưa có ô kệ nguồn hợp lệ.' });
+    }
+    if (cleanFrom === cleanTo) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Ô kệ đích phải khác ô kệ nguồn.' });
+    }
+
+    const fromRes = await client.query(
+      'SELECT stock_id, qty FROM product_shelf_stocks WHERE product_id = $1 AND shelf_location = $2 FOR UPDATE',
+      [productId, cleanFrom]
+    );
+    const fromQty = Number(fromRes.rows[0]?.qty || 0);
+    if (fromQty <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `Ô nguồn "${cleanFrom}" hiện không có tồn kho của "${prod.sku}".` });
+    }
+
+    const moveQty = req.body.qty !== undefined && req.body.qty !== '' ? Number(req.body.qty) : fromQty;
+    if (!Number.isInteger(moveQty) || moveQty <= 0 || moveQty > fromQty) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `Số lượng chuyển không hợp lệ (phải là số nguyên từ 1 đến ${fromQty}).`,
+      });
+    }
+
+    // Kiểm tra sức chứa ô đích (dựa trên tổng thực tế trong product_shelf_stocks)
+    const cap = getSlotCapacity(cleanTo);
+    const occRes = await client.query(
+      'SELECT COALESCE(SUM(qty), 0)::INT AS used_qty FROM product_shelf_stocks WHERE shelf_location = $1',
+      [cleanTo]
     );
     const usedQty = Number(occRes.rows[0].used_qty || 0);
-    const moveQty = Number(prod.stock_qty || 0);
     const nextTotal = usedQty + moveQty;
-
     if (nextTotal > cap) {
       const remain = Math.max(0, cap - usedQty);
+      await client.query('ROLLBACK');
       return res.status(400).json({
-        error: `Ô "${cleanShelf}" không đủ chỗ chứa! Tối đa ${cap} SP, đang chứa ${usedQty} SP (chỉ còn trống ${remain} chỗ), không thể xếp thêm ${moveQty} SP "${prod.sku}".`,
+        error: `Ô "${cleanTo}" không đủ chỗ chứa! Tối đa ${cap} SP, đang chứa ${usedQty} SP (chỉ còn trống ${remain} chỗ), không thể chuyển thêm ${moveQty} SP "${prod.sku}".`,
       });
     }
 
-    if (!force_zone && !isSlotMatchingCategory(cleanShelf, prod.category_name)) {
+    // Kiểm tra cảnh báo mềm phân khu
+    if (!forceZone && !isSlotMatchingCategory(cleanTo, prod.category_name)) {
       const recZone = getZoneRecommendationText(prod.category_name);
+      await client.query('ROLLBACK');
       return res.status(409).json({
         requireConfirm: true,
-        warning: `Lưu ý phân khu: "${prod.product_name}" thuộc nhóm "${prod.category_name}" nên khuyến nghị xếp tại "${recZone}". Bạn vẫn muốn xếp tạm vào "${cleanShelf}"?`,
+        warning: `Lưu ý phân khu: "${prod.product_name}" thuộc nhóm "${prod.category_name}" nên khuyến nghị xếp tại "${recZone}". Bạn vẫn muốn chuyển ${moveQty} SP vào "${cleanTo}"?`,
       });
     }
 
-    const result = await pool.query(
-      'UPDATE products SET shelf_location = $1 WHERE product_id = $2 RETURNING product_id, sku, product_name, shelf_location',
-      [cleanShelf, prod.product_id]
+    // Kiểm tra bắt buộc chọn đúng mã Serial nếu sản phẩm đang có S/N ở ô nguồn
+    const availSnRes = await client.query(
+      `SELECT ws.serial_id, ws.serial_number
+       FROM warranty_serials ws
+       WHERE ws.product_id = $1
+         AND ws.status = 'TrongKho'
+         AND COALESCE(NULLIF(TRIM(ws.shelf_location), ''), $2) = $3`,
+      [productId, String(prod.shelf_location || '').trim(), cleanFrom]
     );
+    let movedSerialLabels = [];
+    if (availSnRes.rows.length > 0) {
+      const requiredSnCount = Math.min(moveQty, availSnRes.rows.length);
+      const uniqueSelected = [...new Set(rawSerialIds)];
+      if (uniqueSelected.length !== requiredSnCount) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Sản phẩm "${prod.sku}" có quản lý Serial tại "${cleanFrom}". Vui lòng chọn đúng ${requiredSnCount} mã Serial cần chuyển!`,
+        });
+      }
+      const availMap = new Map(availSnRes.rows.map((r) => [Number(r.serial_id), r.serial_number]));
+      for (const sid of uniqueSelected) {
+        if (!availMap.has(sid)) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Có mã Serial không hợp lệ hoặc không nằm ở ô nguồn.' });
+        }
+        movedSerialLabels.push(availMap.get(sid));
+      }
+      await client.query(
+        'UPDATE warranty_serials SET shelf_location = $1 WHERE serial_id = ANY($2::int[])',
+        [cleanTo, uniqueSelected]
+      );
+    }
+
+    // Cập nhật trừ ô nguồn, cộng ô đích
+    if (fromQty === moveQty) {
+      await client.query('DELETE FROM product_shelf_stocks WHERE stock_id = $1', [fromRes.rows[0].stock_id]);
+    } else {
+      await client.query('UPDATE product_shelf_stocks SET qty = qty - $1, updated_at = CURRENT_TIMESTAMP WHERE stock_id = $2', [
+        moveQty,
+        fromRes.rows[0].stock_id,
+      ]);
+    }
+    await client.query(
+      `INSERT INTO product_shelf_stocks (product_id, shelf_location, qty, updated_at)
+       VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+       ON CONFLICT (product_id, shelf_location)
+       DO UPDATE SET qty = product_shelf_stocks.qty + EXCLUDED.qty, updated_at = CURRENT_TIMESTAMP`,
+      [productId, cleanTo, moveQty]
+    );
+
+    // Đồng bộ shelf_location chính trên bảng products theo ô có SL lớn nhất
+    const primaryRes = await client.query(
+      'SELECT shelf_location FROM product_shelf_stocks WHERE product_id = $1 AND qty > 0 ORDER BY qty DESC, updated_at DESC LIMIT 1',
+      [productId]
+    );
+    const primaryShelf = primaryRes.rows[0]?.shelf_location || cleanTo;
+    await client.query('UPDATE products SET shelf_location = $1 WHERE product_id = $2', [primaryShelf, productId]);
+
+    await client.query('COMMIT');
+
+    const snNote = movedSerialLabels.length ? ` | S/N: ${movedSerialLabels.join(', ')}` : '';
     logAudit(req, {
       module: 'Kho',
       action: 'MOVE_SHELF',
       target_ref: prod.sku,
-      details: `Chuyển kệ "${prod.shelf_location || 'Chưa có'}" → "${cleanShelf}" (${nextTotal}/${cap} SP)${force_zone ? ' [Xếp khác khu đã xác nhận]' : ''}`,
+      details: `Chuyển ${moveQty} SP từ "${cleanFrom}" → "${cleanTo}" (ô đích ${nextTotal}/${cap})${snNote}`,
     });
     res.json({
-      ...result.rows[0],
+      product_id: prod.product_id,
+      sku: prod.sku,
+      product_name: prod.product_name,
+      from_shelf: cleanFrom,
+      to_shelf: cleanTo,
+      moved_qty: moveQty,
+      moved_serials: movedSerialLabels,
       capacity_used: nextTotal,
       capacity_max: cap,
     });
   } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Move shelf error:', err);
     res.status(500).json({ error: 'Lỗi chuyển vị trí kệ.' });
+  } finally {
+    client.release();
   }
 });
 

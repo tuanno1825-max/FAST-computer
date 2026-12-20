@@ -1871,6 +1871,7 @@ async function rejectPurchaseRequest(receiptId, receiptNo) {
 async function confirmWarehouseReceipt(id, fromInventory = false) {
   try {
     const r = await apiFetch(`/api/purchases/${id}`);
+    cachedShelfStocks = await apiFetch('/api/inventory/shelf-stocks').catch(() => []);
     if (!cachedShelfProducts.length) {
       cachedShelfProducts = await apiFetch('/api/products?lite=1');
     }
@@ -1931,7 +1932,7 @@ async function confirmWarehouseReceipt(id, fromInventory = false) {
                         })
                         .join('');
                       return `
-                        <select class="form-control wh-assign-shelf" data-pid="${it.product_id}">
+                        <select class="form-control wh-assign-shelf" data-pid="${it.product_id}" style="min-width:235px;">
                           ${optionsHtml}
                         </select>
                       `;
@@ -3550,6 +3551,7 @@ const WAREHOUSE_AISLES = [
 ];
 
 let cachedShelfProducts = [];
+let cachedShelfStocks = [];
 
 const SHELF_AISLE_CAPACITY = { A: 40, B: 20, C: 40, D: 25, SHOWROOM: 15 };
 const SHELF_ZONE_LABELS = {
@@ -3596,6 +3598,12 @@ function isSlotMatchingCategoryClient(slotName, categoryName) {
 }
 
 function getSlotUsedQty(slotName, excludeProductId = null) {
+  if (cachedShelfStocks.length > 0) {
+    return cachedShelfStocks.reduce((sum, s) => {
+      if (excludeProductId && Number(s.product_id) === Number(excludeProductId)) return sum;
+      return (s.shelf_location || '').trim() === slotName ? sum + Number(s.qty || 0) : sum;
+    }, 0);
+  }
   return cachedShelfProducts.reduce((sum, p) => {
     if (excludeProductId && Number(p.product_id) === Number(excludeProductId)) return sum;
     return (p.shelf_location || '').trim() === slotName ? sum + Number(p.stock_qty || 0) : sum;
@@ -3676,14 +3684,16 @@ async function renderInventoryTab(q = '', status = 'all') {
       </div>
     </div>`;
 
-  const [allStockForMap, stockRows, moves, allPurchases, pendingReturns] = await Promise.all([
+  const [allStockForMap, shelfStocksData, stockRows, moves, allPurchases, pendingReturns] = await Promise.all([
     apiFetch('/api/products?lite=1'),
+    apiFetch('/api/inventory/shelf-stocks').catch(() => []),
     apiFetch(`/api/inventory?q=${encodeURIComponent(q)}&status=${status}`),
     apiFetch(`/api/inventory/movements?q=${encodeURIComponent(q)}`),
     canConfirmWh ? apiFetch('/api/purchases').catch(() => []) : Promise.resolve([]),
     canConfirmWh ? apiFetch('/api/invoices/pending-returns').catch(() => []) : Promise.resolve([]),
   ]);
   cachedShelfProducts = allStockForMap;
+  cachedShelfStocks = shelfStocksData || [];
 
   const pendingReceipts = (allPurchases || []).filter((r) => r.warehouse_status === 'ChoNhapKho');
   const pendingHtml = [];
@@ -3875,7 +3885,10 @@ function renderWarehouseFloorplan(highlightQuery = '') {
   if (!container) return;
 
   const slotMap = new Map();
-  for (const p of cachedShelfProducts) {
+  const sourceList = cachedShelfStocks.length > 0
+    ? cachedShelfStocks.map((s) => ({ ...s, stock_qty: Number(s.qty) }))
+    : cachedShelfProducts;
+  for (const p of sourceList) {
     if (p.shelf_location) {
       const key = p.shelf_location.trim();
       if (!slotMap.has(key)) slotMap.set(key, []);
@@ -3947,7 +3960,11 @@ async function openWarehouseMapModal(highlightQuery = '') {
 }
 
 function openShelfSlotModal(slotName) {
-  const prods = cachedShelfProducts.filter((p) => (p.shelf_location || '').trim() === slotName);
+  const prods = cachedShelfStocks.length > 0
+    ? cachedShelfStocks
+        .filter((s) => (s.shelf_location || '').trim() === slotName && Number(s.qty) > 0)
+        .map((s) => ({ ...s, stock_qty: Number(s.qty) }))
+    : cachedShelfProducts.filter((p) => (p.shelf_location || '').trim() === slotName);
   const canMoveShelf = ['Admin', 'ThuKho'].includes(currentUser.role);
   openModal(
     `Vị trí kệ: ${slotName}`,
@@ -4056,60 +4073,166 @@ async function assignProductToSlot(slotName) {
   }
 }
 
-function openMoveShelfModal(productId, currentShelf = '') {
+let moveShelfAvailSerials = [];
+
+async function loadMoveShelfSerials() {
+  const pid = Number(document.getElementById('moveShelfPid')?.value || 0);
+  const fromShelf = document.getElementById('fromShelfSelect')?.value || '';
+  const box = document.getElementById('moveSerialBox');
+  if (!pid || !box) return;
+  box.innerHTML = '<div style="font-size:12px; color:#64748b;">Đang kiểm tra mã Serial trên ô nguồn...</div>';
+  try {
+    const sns = await apiFetch(`/api/inventory/serials-on-shelf?product_id=${pid}&shelf_location=${encodeURIComponent(fromShelf)}`);
+    moveShelfAvailSerials = sns || [];
+    const fromRow = cachedShelfStocks.find(
+      (s) => Number(s.product_id) === pid && (s.shelf_location || '').trim() === fromShelf
+    );
+    const maxQty = fromRow ? Number(fromRow.qty) : 0;
+    const qtyInp = document.getElementById('moveShelfQty');
+    if (qtyInp && maxQty > 0) {
+      qtyInp.max = maxQty;
+      if (Number(qtyInp.value) > maxQty) qtyInp.value = maxQty;
+    }
+    if (!moveShelfAvailSerials.length) {
+      box.innerHTML = '<div style="font-size:12px; color:#64748b; background:#f8fafc; padding:8px 10px; border-radius:6px;">Sản phẩm này hiện không có mã Serial (S/N) lưu riêng tại ô nguồn.</div>';
+      return;
+    }
+    renderMoveSerialCheckboxes();
+  } catch (err) {
+    box.innerHTML = `<div style="font-size:12px; color:#dc2626;">${err.message}</div>`;
+  }
+}
+
+function renderMoveSerialCheckboxes() {
+  const box = document.getElementById('moveSerialBox');
+  if (!box || !moveShelfAvailSerials.length) return;
+  const qty = Number(document.getElementById('moveShelfQty')?.value || 1);
+  const need = Math.min(Math.max(1, qty), moveShelfAvailSerials.length);
+  box.innerHTML = `
+    <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 12px;">
+      <div style="font-size:12.5px; font-weight:700; color:#92400e; margin-bottom:6px;">
+        ⚠️ Bắt buộc chọn đúng <strong>${need}</strong> mã Serial (S/N) cần chuyển kệ:
+        <span id="moveSnCount" style="color:#0f172a;">(Đã chọn: 0/${need})</span>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; max-height:140px; overflow-y:auto;">
+        ${moveShelfAvailSerials
+          .map(
+            (s) => `
+          <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:4px 8px; font-size:12px; cursor:pointer;">
+            <input type="checkbox" class="move-sn-cb" value="${s.serial_id}" onchange="updateMoveSnCounter(${need})" />
+            <code>${s.serial_number}</code>
+          </label>`
+          )
+          .join('')}
+      </div>
+    </div>`;
+}
+
+function updateMoveSnCounter(need) {
+  const cnt = document.querySelectorAll('.move-sn-cb:checked').length;
+  const el = document.getElementById('moveSnCount');
+  if (el) {
+    el.textContent = `(Đã chọn: ${cnt}/${need})`;
+    el.style.color = cnt === need ? '#15803d' : '#dc2626';
+  }
+}
+
+async function openMoveShelfModal(productId, currentShelf = '') {
+  if (!cachedShelfStocks.length) {
+    cachedShelfStocks = await apiFetch('/api/inventory/shelf-stocks').catch(() => []);
+  }
   const prod = cachedShelfProducts.find((p) => Number(p.product_id) === Number(productId));
+  const sourceRows = cachedShelfStocks.filter((s) => Number(s.product_id) === Number(productId) && Number(s.qty) > 0);
+  const effectiveSources = sourceRows.length
+    ? sourceRows
+    : currentShelf
+      ? [{ shelf_location: currentShelf, qty: Number(prod?.stock_qty || 0) }]
+      : [];
+  const defaultFrom = effectiveSources.find((s) => s.shelf_location === currentShelf) || effectiveSources[0];
+  const fromQty = defaultFrom ? Number(defaultFrom.qty) : 0;
+
   const allSlots = WAREHOUSE_AISLES.flatMap((a) => a.slots);
   const catName = prod ? prod.category_name : '';
-  const moveQty = prod ? Number(prod.stock_qty || 0) : 0;
   const expectedCode = getExpectedAisleClient(catName);
   const recLabel = expectedCode ? SHELF_ZONE_LABELS[expectedCode] : 'Tất cả dãy';
 
   const slotOptions = allSlots
     .map((s) => {
       const cap = getSlotCapacityClient(s);
-      const used = getSlotUsedQty(s, productId);
+      const used = getSlotUsedQty(s);
       const remain = Math.max(0, cap - used);
       const match = isSlotMatchingCategoryClient(s, catName);
-      const fit = used + moveQty <= cap;
-      const tags = [];
-      if (match) tags.push('Đúng khu');
-      else tags.push('Khác khu');
-      tags.push(`${used}/${cap}`);
-      if (!fit) tags.push('Không đủ chỗ');
-      return { s, match, fit, remain, text: `${s} [${tags.join(' · ')}]` };
+      const tags = [match ? 'Đúng khu' : 'Khác khu', `${used}/${cap}`];
+      if (used >= cap) tags.push('Đầy');
+      return { s, match, remain, text: `${s} [${tags.join(' · ')}]` };
     })
-    .sort((a, b) => (b.match - a.match) || (b.fit - a.fit) || (b.remain - a.remain));
+    .sort((a, b) => (b.match - a.match) || (b.remain - a.remain));
 
   openModal(
-    `Chuyển vị trí kệ — ${prod ? prod.sku : ''}`,
+    `Chuyển kệ theo số lượng — ${prod ? prod.sku : ''}`,
     `
     <form onsubmit="submitMoveShelf(event, ${productId})">
-      <p style="margin-bottom:6px;"><strong>Sản phẩm:</strong> ${prod ? prod.product_name : ''} (SL: <strong>${moveQty}</strong> · Hiện tại: <code>${currentShelf || 'Chưa có'}</code>)</p>
+      <input type="hidden" id="moveShelfPid" value="${productId}" />
+      <p style="margin-bottom:6px;"><strong>Sản phẩm:</strong> ${prod ? prod.product_name : ''}</p>
       <p style="margin-bottom:12px; font-size:12.5px; color:#0369a1;">Khu vực khuyến nghị: <strong>${recLabel}</strong></p>
+
+      <div style="display:grid; grid-template-columns:2fr 1fr; gap:10px;">
+        <div class="form-group">
+          <label>Ô kệ nguồn *</label>
+          <select id="fromShelfSelect" class="form-control" onchange="loadMoveShelfSerials()" required>
+            ${effectiveSources.map((s) => `<option value="${s.shelf_location}" ${defaultFrom && s.shelf_location === defaultFrom.shelf_location ? 'selected' : ''}>${s.shelf_location} (Đang có ${s.qty} SP)</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Số lượng chuyển *</label>
+          <input type="number" id="moveShelfQty" class="form-control" min="1" max="${Math.max(1, fromQty)}" value="${Math.min(1, fromQty) || 1}" oninput="renderMoveSerialCheckboxes()" required />
+        </div>
+      </div>
+
       <div class="form-group">
-        <label>Chọn vị trí kệ mới *</label>
+        <label>Chọn ô kệ đích *</label>
         <select id="newShelfSelect" class="form-control" required>
-          ${slotOptions.map((o) => `<option value="${o.s}" ${o.s === currentShelf ? 'selected' : ''}>${o.text}</option>`).join('')}
+          ${slotOptions.map((o) => `<option value="${o.s}">${o.text}</option>`).join('')}
         </select>
       </div>
+
+      <div id="moveSerialBox" class="form-group"></div>
+
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Hủy</button>
         <button type="submit" class="btn btn-primary">Xác nhận chuyển kệ</button>
       </div>
     </form>`
   );
+  loadMoveShelfSerials();
 }
 
 async function submitMoveShelf(e, productId) {
   e.preventDefault();
+  const fromShelf = document.getElementById('fromShelfSelect')?.value || '';
+  const toShelf = document.getElementById('newShelfSelect')?.value || '';
+  const qty = Number(document.getElementById('moveShelfQty')?.value || 0);
+  const selectedSerialIds = [...document.querySelectorAll('.move-sn-cb:checked')].map((el) => Number(el.value));
+
+  if (moveShelfAvailSerials.length > 0) {
+    const need = Math.min(qty, moveShelfAvailSerials.length);
+    if (selectedSerialIds.length !== need) {
+      return showToast(`Vui lòng chọn đúng ${need} mã Serial (S/N) trước khi chuyển kệ!`, 'error');
+    }
+  }
+
   try {
     const out = await sendMoveShelfRequest({
       product_id: productId,
-      shelf_location: document.getElementById('newShelfSelect').value,
+      from_shelf: fromShelf,
+      to_shelf: toShelf,
+      qty,
+      serial_ids: selectedSerialIds,
     });
     if (!out) return;
     closeModal();
-    showToast(`Đã chuyển kệ thành công (${out.capacity_used}/${out.capacity_max} SP)!`);
+    const snMsg = out.moved_serials?.length ? ` · S/N: ${out.moved_serials.join(', ')}` : '';
+    showToast(`Đã chuyển ${out.moved_qty} SP từ "${out.from_shelf}" → "${out.to_shelf}" (${out.capacity_used}/${out.capacity_max})${snMsg}!`);
     renderInventoryTab(document.getElementById('invtSearch')?.value || '', document.getElementById('invtStatus')?.value || 'all');
   } catch (err) {
     showToast(err.message, 'error');
