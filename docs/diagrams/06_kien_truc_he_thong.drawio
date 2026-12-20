@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-20T06:40:00.000Z" agent="Antigravity" version="24.0.0">
+  <diagram id="d1" name="Kien truc he thong FAST Computer">
+    <mxGraphModel dx="1100" dy="560" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="560" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="2" value="KIẾN TRÚC HỆ THỐNG 3 LỚP — FAST COMPUTER SME" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Times New Roman;fontColor=#000000;fontSize=15;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="150" y="16" width="800" height="30" as="geometry"/></mxCell>
+        <mxCell id="3" value="TẦNG 1: GIAO DIỆN NGƯỜI DÙNG (PRESENTATION LAYER — HTML5 / CSS3 / JS / Chart.js)" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=center;fontFamily=Times New Roman;fontSize=12;fontStyle=1;spacingTop=8;fillColor=none;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="40" y="68" width="1020" height="128" as="geometry"/></mxCell>
+        <mxCell id="4" value="Trang bán hàng Online (/)
+shop.html + shop.js + VietQR" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="80" y="114" width="280" height="60" as="geometry"/></mxCell>
+        <mxCell id="5" value="Trang Quản trị &amp; Kế toán (/admin)
+index.html + app.js + Chart.js" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="410" y="114" width="280" height="60" as="geometry"/></mxCell>
+        <mxCell id="6" value="Trang Đăng nhập (/login.html)
+Xác thực Session Cookie" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="740" y="114" width="280" height="60" as="geometry"/></mxCell>
+        <mxCell id="7" value="TẦNG 2: XỬ LÝ NGHIỆP VỤ &amp; REST API (APPLICATION LAYER — Node.js / Express.js)" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=center;fontFamily=Times New Roman;fontSize=12;fontStyle=1;spacingTop=8;fillColor=none;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="40" y="236" width="1020" height="140" as="geometry"/></mxCell>
+        <mxCell id="8" value="server.js
+Auth, Đổi MK, RBAC,
+Dashboard, Shop API" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="70" y="282" width="178" height="72" as="geometry"/></mxCell>
+        <mxCell id="9" value="routes/crud.js
+Danh mục, KH, NCC,
+Sản phẩm, Users" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="266" y="282" width="178" height="72" as="geometry"/></mxCell>
+        <mxCell id="10" value="routes/purchase.js
+Mua hàng 3 bước,
+Công nợ TK 331" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="462" y="282" width="178" height="72" as="geometry"/></mxCell>
+        <mxCell id="11" value="routes/sales.js
+Bán hàng, RMA,
+Công nợ TK 131" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="658" y="282" width="178" height="72" as="geometry"/></mxCell>
+        <mxCell id="12" value="inventory.js &amp; extra.js
+Kho 2D, Kiểm kê,
+Thu-Chi &amp; Báo cáo" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="854" y="282" width="178" height="72" as="geometry"/></mxCell>
+        <mxCell id="13" value="TẦNG 3: DỮ LIỆU (DATA LAYER — PostgreSQL Cloud / Neon.tech — 14 BẢNG CHUẨN 3NF)" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=center;fontFamily=Times New Roman;fontSize=12;fontStyle=1;spacingTop=8;fillColor=none;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="40" y="416" width="1020" height="116" as="geometry"/></mxCell>
+        <mxCell id="14" value="Connection Pool (db.js + SSL)
+SQL Transaction: BEGIN / COMMIT / ROLLBACK" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="90" y="460" width="420" height="52" as="geometry"/></mxCell>
+        <mxCell id="15" value="14 bảng quan hệ chuẩn 3NF
+(roles, users, products, purchase_*, invoice_*, payments...)" style="rounded=0;whiteSpace=wrap;html=1;fontFamily=Times New Roman;fontSize=12;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;strokeWidth=1.2;" vertex="1" parent="1"><mxGeometry x="590" y="460" width="420" height="52" as="geometry"/></mxCell>
+        <mxCell id="16" value="HTTPS / JSON" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;strokeColor=#000000;strokeWidth=1.1;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="4" target="8"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="220" y="216"/><mxPoint x="159" y="216"/></Array></mxGeometry></mxCell>
+        <mxCell id="17" value="REST API" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;strokeColor=#000000;strokeWidth=1.1;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="5" target="10"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+        <mxCell id="18" value="POST /login" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;strokeColor=#000000;strokeWidth=1.1;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="6" target="12"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="880" y="216"/><mxPoint x="943" y="216"/></Array></mxGeometry></mxCell>
+        <mxCell id="19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;strokeColor=#000000;strokeWidth=1.1;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="9" target="14"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="355" y="396"/><mxPoint x="300" y="396"/></Array></mxGeometry></mxCell>
+        <mxCell id="20" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;strokeColor=#000000;strokeWidth=1.1;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="11" target="15"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="747" y="396"/><mxPoint x="800" y="396"/></Array></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
