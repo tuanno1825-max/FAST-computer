@@ -2085,7 +2085,7 @@ async function viewPurchaseDetail(id) {
       `
       <div style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:12px; font-size:13px;">
         <div><strong>Nhà cung cấp:</strong> ${r.supplier_name} (${r.supplier_phone})</div>
-        <div style="margin-top:4px;"><strong>Số HĐ VAT NCC:</strong> <code>${r.supplier_invoice_no || 'Không có'}</code> | <strong>Trạng thái kho:</strong> ${r.warehouse_status === 'DaNhapKho' ? 'Đã nhập kho' : 'Chờ kiểm đếm'}</div>
+        <div style="margin-top:4px;"><strong>Số HĐ VAT NCC:</strong> <code>${r.supplier_invoice_no || 'Không có'}</code> | <strong>Trạng thái kho:</strong> ${r.warehouse_status === 'DaNhapKho' ? 'Đã nhập kho' : r.warehouse_status === 'ChoNhapKho' ? 'Chờ kiểm đếm' : 'Chờ xác nhận (duyệt đặt hàng)'}</div>
         <div style="margin-top:4px;"><strong>Ngày lập:</strong> ${formatDate(r.receipt_date)} | <strong>Người lập:</strong> ${r.staff_name}</div>
       </div>
       <div class="table-wrap" style="margin-top:12px;">
