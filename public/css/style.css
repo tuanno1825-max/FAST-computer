@@ -920,3 +920,292 @@ th {
   margin-top: 2px;
   font-weight: 600;
 }
+
+/* =========================
+   AUDIT LOG (WOW UPGRADE)
+   ========================= */
+.audit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.audit-kpi-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+  border-top: 3px solid #2563eb;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-kpi-card.kpi-green { border-top-color: #059669; }
+.audit-kpi-card.kpi-purple { border-top-color: #7c3aed; }
+.audit-kpi-card.kpi-amber { border-top-color: #d97706; }
+
+.audit-kpi-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.audit-kpi-value {
+  font-size: 24px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.audit-kpi-sub {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.audit-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.audit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.audit-pill:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.audit-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.audit-pill.active {
+  background: #1e293b;
+  border-color: #1e293b;
+  color: #ffffff;
+}
+.audit-pill.active .audit-pill-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.audit-pill.pill-tk.active { background: #2563eb; border-color: #2563eb; }
+.audit-pill.pill-mh.active { background: #059669; border-color: #059669; }
+.audit-pill.pill-bh.active { background: #dc2626; border-color: #dc2626; }
+.audit-pill.pill-kho.active { background: #d97706; border-color: #d97706; }
+.audit-pill.pill-tc.active { background: #7c3aed; border-color: #7c3aed; }
+
+.audit-view-toggle {
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.audit-view-btn {
+  border: none;
+  background: transparent;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.audit-view-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.audit-mod-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.audit-mod-tk { background: #eff6ff; color: #1d4ed8; }
+.audit-mod-mh { background: #ecfdf5; color: #047857; }
+.audit-mod-bh { background: #fef2f2; color: #b91c1c; }
+.audit-mod-kho { background: #fffbeb; color: #b45309; }
+.audit-mod-tc { background: #f5f3ff; color: #6d28d9; }
+.audit-mod-other { background: #f1f5f9; color: #334155; }
+
+.audit-action-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #f8fafc;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.audit-ref-chip {
+  display: inline-block;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.audit-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audit-tl-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #64748b;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.audit-tl-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+  border-color: #cbd5e1;
+}
+
+.audit-tl-card.mod-tk { border-left-color: #2563eb; }
+.audit-tl-card.mod-mh { border-left-color: #059669; }
+.audit-tl-card.mod-bh { border-left-color: #dc2626; }
+.audit-tl-card.mod-kho { border-left-color: #d97706; }
+.audit-tl-card.mod-tc { border-left-color: #7c3aed; }
+
+.audit-tl-time {
+  min-width: 72px;
+  text-align: center;
+  padding-top: 2px;
+  border-right: 1px solid #f1f5f9;
+  padding-right: 12px;
+}
+
+.audit-tl-hhmm {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-tl-date {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.audit-tl-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.audit-tl-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.audit-tl-actor {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.audit-tl-desc {
+  font-size: 13.5px;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.audit-table-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.audit-table-row:hover {
+  background: #f8fafc;
+}
+.audit-table-row.mod-tk td:first-child { border-left: 3px solid #2563eb; }
+.audit-table-row.mod-mh td:first-child { border-left: 3px solid #059669; }
+.audit-table-row.mod-bh td:first-child { border-left: 3px solid #dc2626; }
+.audit-table-row.mod-kho td:first-child { border-left: 3px solid #d97706; }
+.audit-table-row.mod-tc td:first-child { border-left: 3px solid #7c3aed; }
+
+@media (max-width: 960px) {
+  .audit-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .audit-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .audit-tl-card {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .audit-tl-time {
+    border-right: none;
+    padding-right: 0;
+    text-align: left;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+  .audit-tl-actor {
+    margin-left: 0;
+  }
+}

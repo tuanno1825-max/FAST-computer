@@ -5539,63 +5539,342 @@ async function printAccountingReport() {
   }
 }
 
-async function renderAuditTab(q = '', mod = 'all') {
+const AUDIT_ACTION_LABELS = {
+  LOGIN: 'Đăng nhập hệ thống',
+  CHANGE_PASSWORD: 'Đổi mật khẩu cá nhân',
+  RESET_PASSWORD: 'Đặt lại mật khẩu',
+  LOCK_USER: 'Khóa tài khoản',
+  UNLOCK_USER: 'Mở khóa tài khoản',
+  CREATE_PURCHASE: 'Lập phiếu nhập',
+  APPROVE_PURCHASE: 'Duyệt đặt hàng',
+  REJECT_PURCHASE: 'Từ chối phiếu nhập',
+  CONFIRM_WAREHOUSE: 'Xác nhận nhập kho',
+  PAY_PURCHASE: 'Thanh toán phiếu nhập',
+  CREATE_INVOICE: 'Lập hóa đơn bán',
+  CONFIRM_RETURN: 'Xác nhận trả hàng RMA',
+  REFUND_INVOICE: 'Hoàn tiền RMA',
+  COLLECT_INVOICE: 'Thu tiền hóa đơn',
+  COLLECT_CUSTOMER_DEBT: 'Thu nợ khách hàng',
+  PAY_SUPPLIER_DEBT: 'Trả nợ NCC',
+  MOVE_SHELF: 'Chuyển kệ kho',
+  STOCKTAKE: 'Kiểm kê cân bằng',
+  CREATE_RECEIPT: 'Lập phiếu thu',
+  CREATE_PAYMENT: 'Lập phiếu chi',
+  TRANSFER_FUND: 'Chuyển quỹ TK 111/112',
+};
+
+const AUDIT_MODULES = [
+  { key: 'all', label: 'Tất cả', pillCls: '', badgeCls: 'audit-mod-other', rowCls: '' },
+  { key: 'Tài khoản', label: 'Tài khoản', pillCls: 'pill-tk', badgeCls: 'audit-mod-tk', rowCls: 'mod-tk' },
+  { key: 'Mua hàng', label: 'Mua hàng', pillCls: 'pill-mh', badgeCls: 'audit-mod-mh', rowCls: 'mod-mh' },
+  { key: 'Bán hàng', label: 'Bán hàng', pillCls: 'pill-bh', badgeCls: 'audit-mod-bh', rowCls: 'mod-bh' },
+  { key: 'Kho', label: 'Kho', pillCls: 'pill-kho', badgeCls: 'audit-mod-kho', rowCls: 'mod-kho' },
+  { key: 'Thu - Chi', label: 'Thu - Chi', pillCls: 'pill-tc', badgeCls: 'audit-mod-tc', rowCls: 'mod-tc' },
+];
+
+const auditState = {
+  allLogs: [],
+  filteredLogs: [],
+  q: '',
+  mod: 'all',
+  range: 'all',
+  view: 'timeline',
+  loaded: false,
+};
+
+function auditEsc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getAuditModuleMeta(modName) {
+  return AUDIT_MODULES.find((m) => m.key === modName) || { key: modName, label: modName || 'Khác', pillCls: '', badgeCls: 'audit-mod-other', rowCls: '' };
+}
+
+function getAuditActionLabel(action) {
+  return AUDIT_ACTION_LABELS[action] || action || '-';
+}
+
+function getAuditFilteredLogs() {
+  const qNorm = (auditState.q || '').trim().toLowerCase();
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+
+  return auditState.allLogs.filter((l) => {
+    if (auditState.mod !== 'all' && l.module !== auditState.mod) return false;
+    if (auditState.range !== 'all') {
+      const ts = new Date(l.created_at).getTime();
+      if (auditState.range === 'today' && ts < startOfToday) return false;
+      if (auditState.range === '7d' && ts < sevenDaysAgo) return false;
+    }
+    if (qNorm) {
+      const actionLabel = getAuditActionLabel(l.action);
+      const hay = `${l.full_name || ''} ${l.username || ''} ${l.role || ''} ${l.module || ''} ${l.action || ''} ${actionLabel} ${l.target_ref || ''} ${l.details || ''}`.toLowerCase();
+      if (!hay.includes(qNorm)) return false;
+    }
+    return true;
+  });
+}
+
+function formatAuditTimeParts(iso) {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return { hhmm: '--:--', ddmmyy: '' };
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  return { hhmm: `${hh}:${mm}`, ddmmyy: `${dd}/${mo}/${dt.getFullYear()}` };
+}
+
+function renderAuditView() {
   const dynamic = document.getElementById('tab-dynamic');
-  dynamic.innerHTML = `
-    <div class="panel">
-      <div class="toolbar" style="flex-wrap:wrap; gap:10px;">
-        <div class="search-box">
-          <input type="text" id="auditSearch" class="form-control" placeholder="Tìm theo người dùng, mã chứng từ, nội dung..." value="${q}" onkeydown="if(event.key==='Enter') renderAuditTab(this.value, document.getElementById('auditModule').value)" />
-          <select id="auditModule" class="form-control" style="max-width:190px;" onchange="renderAuditTab(document.getElementById('auditSearch').value, this.value)">
-            <option value="all" ${mod === 'all' ? 'selected' : ''}>Tất cả phân hệ</option>
-            <option value="Tài khoản" ${mod === 'Tài khoản' ? 'selected' : ''}>Tài khoản</option>
-            <option value="Kho" ${mod === 'Kho' ? 'selected' : ''}>Kho</option>
-            <option value="Mua hàng" ${mod === 'Mua hàng' ? 'selected' : ''}>Mua hàng</option>
-            <option value="Bán hàng" ${mod === 'Bán hàng' ? 'selected' : ''}>Bán hàng</option>
-            <option value="Thu - Chi" ${mod === 'Thu - Chi' ? 'selected' : ''}>Thu - Chi</option>
-          </select>
-          <button class="btn btn-outline" onclick="renderAuditTab(document.getElementById('auditSearch').value, document.getElementById('auditModule').value)">Lọc</button>
-        </div>
-        <button class="btn btn-primary btn-sm" onclick="renderAuditTab(document.getElementById('auditSearch').value, document.getElementById('auditModule').value)">🔄 Làm mới</button>
+  if (!dynamic) return;
+
+  const allLogs = auditState.allLogs;
+  const filtered = getAuditFilteredLogs();
+  auditState.filteredLogs = filtered;
+
+  // KPI calculations based on all loaded logs
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const todayCount = allLogs.filter((l) => new Date(l.created_at).getTime() >= startOfToday).length;
+  const uniqueUsers = new Set(allLogs.map((l) => l.username).filter(Boolean)).size;
+
+  const modCounts = { all: allLogs.length };
+  AUDIT_MODULES.slice(1).forEach((m) => {
+    modCounts[m.key] = 0;
+  });
+  allLogs.forEach((l) => {
+    if (l.module) modCounts[l.module] = (modCounts[l.module] || 0) + 1;
+  });
+
+  let topModName = 'Chưa có';
+  let topModCount = 0;
+  AUDIT_MODULES.slice(1).forEach((m) => {
+    if ((modCounts[m.key] || 0) > topModCount) {
+      topModCount = modCounts[m.key];
+      topModName = m.label;
+    }
+  });
+
+  const kpiHtml = `
+    <div class="audit-kpi-grid">
+      <div class="audit-kpi-card">
+        <span class="audit-kpi-label">Tổng thao tác ghi nhận</span>
+        <span class="audit-kpi-value">${allLogs.length}</span>
+        <span class="audit-kpi-sub">Đang hiển thị: <strong>${filtered.length}</strong> bản ghi</span>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Thời gian</th>
-              <th>Người thực hiện</th>
-              <th>Vai trò</th>
-              <th>Phân hệ</th>
-              <th>Thao tác</th>
-              <th>Mã tham chiếu</th>
-              <th>Nội dung chi tiết</th>
-            </tr>
-          </thead>
-          <tbody id="auditBody"><tr><td colspan="7">Đang tải...</td></tr></tbody>
-        </table>
+      <div class="audit-kpi-card kpi-green">
+        <span class="audit-kpi-label">Thao tác hôm nay</span>
+        <span class="audit-kpi-value">${todayCount}</span>
+        <span class="audit-kpi-sub">Tự động cập nhật theo thời gian thực</span>
+      </div>
+      <div class="audit-kpi-card kpi-purple">
+        <span class="audit-kpi-label">Nhân sự hoạt động</span>
+        <span class="audit-kpi-value">${uniqueUsers}</span>
+        <span class="audit-kpi-sub">Tài khoản phát sinh thao tác</span>
+      </div>
+      <div class="audit-kpi-card kpi-amber">
+        <span class="audit-kpi-label">Phân hệ sôi nổi nhất</span>
+        <span class="audit-kpi-value" style="font-size:20px;">${auditEsc(topModName)}</span>
+        <span class="audit-kpi-sub">${topModCount} lượt ghi nhận</span>
       </div>
     </div>`;
 
+  const pillsHtml = AUDIT_MODULES.map((m) => {
+    const active = auditState.mod === m.key ? 'active' : '';
+    const count = modCounts[m.key] || 0;
+    return `
+      <button type="button" class="audit-pill ${m.pillCls} ${active}" onclick="setAuditFilter('mod', '${auditEsc(m.key)}')">
+        <span>${auditEsc(m.label)}</span>
+        <span class="audit-pill-count">${count}</span>
+      </button>`;
+  }).join('');
+
+  const contentHtml = !filtered.length
+    ? `<div style="text-align:center; padding:38px 16px; color:#64748b; background:#f8fafc; border-radius:12px; border:1px dashed #cbd5e1;">
+         Không tìm thấy bản ghi nhật ký phù hợp với bộ lọc hiện tại.
+       </div>`
+    : auditState.view === 'timeline'
+      ? `<div class="audit-timeline">
+          ${filtered
+            .map((l, idx) => {
+              const meta = getAuditModuleMeta(l.module);
+              const { hhmm, ddmmyy } = formatAuditTimeParts(l.created_at);
+              const actionLabel = getAuditActionLabel(l.action);
+              return `
+                <div class="audit-tl-card ${meta.rowCls}" onclick="openAuditDetailModal(${idx})">
+                  <div class="audit-tl-time">
+                    <div class="audit-tl-hhmm">${hhmm}</div>
+                    <div class="audit-tl-date">${ddmmyy}</div>
+                  </div>
+                  <div class="audit-tl-main">
+                    <div class="audit-tl-top">
+                      <span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span>
+                      <span class="audit-action-badge">${auditEsc(actionLabel)}</span>
+                      ${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : ''}
+                      <span class="audit-tl-actor">
+                        <span>${auditEsc(l.full_name || l.username)}</span>
+                        <span class="role-badge">${auditEsc(l.role)}</span>
+                      </span>
+                    </div>
+                    <div class="audit-tl-desc">${auditEsc(l.details || '-')}</div>
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>`
+      : `<div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Người thực hiện</th>
+                <th>Vai trò</th>
+                <th>Phân hệ</th>
+                <th>Thao tác</th>
+                <th>Mã tham chiếu</th>
+                <th>Nội dung chi tiết</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered
+                .map((l, idx) => {
+                  const meta = getAuditModuleMeta(l.module);
+                  const actionLabel = getAuditActionLabel(l.action);
+                  return `
+                    <tr class="audit-table-row ${meta.rowCls}" onclick="openAuditDetailModal(${idx})">
+                      <td style="white-space:nowrap;">${formatDate(l.created_at)}</td>
+                      <td><strong>${auditEsc(l.full_name)}</strong><br/><small style="color:#64748b;">${auditEsc(l.username)}</small></td>
+                      <td><span class="role-badge">${auditEsc(l.role)}</span></td>
+                      <td><span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span></td>
+                      <td><span class="audit-action-badge">${auditEsc(actionLabel)}</span><br/><small style="color:#94a3b8;">${auditEsc(l.action)}</small></td>
+                      <td>${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : '-'}</td>
+                      <td>${auditEsc(l.details || '-')}</td>
+                    </tr>`;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>`;
+
+  dynamic.innerHTML = `
+    ${kpiHtml}
+    <div class="panel">
+      <div class="toolbar" style="flex-wrap:wrap; gap:10px; align-items:center;">
+        <div class="search-box" style="flex:1; min-width:260px;">
+          <input type="text" id="auditSearch" class="form-control" placeholder="Tìm theo người dùng, mã chứng từ, thao tác, nội dung..." value="${auditEsc(auditState.q)}" onkeydown="if(event.key==='Enter') setAuditFilter('q', this.value)" />
+          <select id="auditRange" class="form-control" style="max-width:140px;" onchange="setAuditFilter('range', this.value)">
+            <option value="all" ${auditState.range === 'all' ? 'selected' : ''}>Tất cả ngày</option>
+            <option value="today" ${auditState.range === 'today' ? 'selected' : ''}>Hôm nay</option>
+            <option value="7d" ${auditState.range === '7d' ? 'selected' : ''}>7 ngày qua</option>
+          </select>
+          <button type="button" class="btn btn-outline" onclick="setAuditFilter('q', document.getElementById('auditSearch').value)">Lọc</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <div class="audit-view-toggle">
+            <button type="button" class="audit-view-btn ${auditState.view === 'timeline' ? 'active' : ''}" onclick="setAuditFilter('view', 'timeline')">🕒 Dòng thời gian</button>
+            <button type="button" class="audit-view-btn ${auditState.view === 'table' ? 'active' : ''}" onclick="setAuditFilter('view', 'table')">📋 Bảng</button>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="exportAuditCSV()">📥 Xuất CSV</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="renderAuditTab(document.getElementById('auditSearch').value, auditState.mod)">🔄 Làm mới</button>
+        </div>
+      </div>
+      <div class="audit-pills">${pillsHtml}</div>
+      ${contentHtml}
+    </div>`;
+}
+
+function setAuditFilter(key, value) {
+  const searchEl = document.getElementById('auditSearch');
+  if (searchEl && key !== 'q') {
+    auditState.q = searchEl.value;
+  }
+  auditState[key] = value;
+  renderAuditView();
+}
+
+function openAuditDetailModal(idx) {
+  const l = auditState.filteredLogs[idx];
+  if (!l) return;
+  const meta = getAuditModuleMeta(l.module);
+  const actionLabel = getAuditActionLabel(l.action);
+  openModal(
+    'Chi tiết nhật ký kiểm toán',
+    `
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:14px; font-size:13.5px;">
+        <table style="width:100%; border-collapse:collapse;">
+          <tr><th style="width:160px; text-align:left; padding:6px 0; color:#64748b;">Thời gian ghi nhận</th><td style="padding:6px 0;"><strong>${formatDate(l.created_at)}</strong></td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b;">Người thực hiện</th><td style="padding:6px 0;"><strong>${auditEsc(l.full_name || l.username)}</strong> (<code>${auditEsc(l.username)}</code>)</td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b;">Vai trò</th><td style="padding:6px 0;"><span class="role-badge">${auditEsc(l.role)}</span></td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b;">Phân hệ</th><td style="padding:6px 0;"><span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span></td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b;">Thao tác</th><td style="padding:6px 0;"><span class="audit-action-badge">${auditEsc(actionLabel)}</span> <small style="color:#64748b;">(${auditEsc(l.action)})</small></td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b;">Mã tham chiếu</th><td style="padding:6px 0;">${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : 'Không có'}</td></tr>
+          <tr><th style="text-align:left; padding:6px 0; color:#64748b; vertical-align:top;">Nội dung chi tiết</th><td style="padding:6px 0; line-height:1.5;">${auditEsc(l.details || '-')}</td></tr>
+        </table>
+      </div>
+      <div class="modal-footer" style="margin-top:14px;">
+        <button type="button" class="btn btn-primary" onclick="closeModal()">Đóng</button>
+      </div>
+    `
+  );
+}
+
+function exportAuditCSV() {
+  const rows = auditState.filteredLogs;
+  if (!rows.length) {
+    showToast('Không có dữ liệu nhật ký để xuất CSV.', 'warning');
+    return;
+  }
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const header = ['Thời gian', 'Người thực hiện', 'Tài khoản', 'Vai trò', 'Phân hệ', 'Thao tác', 'Mã tham chiếu', 'Nội dung chi tiết'];
+  const lines = [
+    header.map(csvEsc).join(','),
+    ...rows.map((l) =>
+      [
+        formatDate(l.created_at),
+        l.full_name || '',
+        l.username || '',
+        l.role || '',
+        l.module || '',
+        getAuditActionLabel(l.action),
+        l.target_ref || '',
+        l.details || '',
+      ]
+        .map(csvEsc)
+        .join(',')
+    ),
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'nhat_ky_thao_tac_FAST_Computer.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast(`Đã xuất ${rows.length} dòng nhật ký ra file CSV!`, 'success');
+}
+
+async function renderAuditTab(q = '', mod = 'all') {
+  auditState.q = q;
+  auditState.mod = mod;
+  const dynamic = document.getElementById('tab-dynamic');
+  dynamic.innerHTML = `<div class="panel" style="padding:28px; text-align:center; color:#64748b;">Đang tải nhật ký thao tác hệ thống...</div>`;
+
   try {
-    const logs = await apiFetch(`/api/audit-logs?q=${encodeURIComponent(q)}&module=${encodeURIComponent(mod)}&limit=150`);
-    document.getElementById('auditBody').innerHTML = logs.length
-      ? logs
-          .map(
-            (l) => `
-          <tr>
-            <td style="white-space:nowrap;">${formatDate(l.created_at)}</td>
-            <td><strong>${l.full_name}</strong><br/><small style="color:#64748b;">${l.username}</small></td>
-            <td><span class="role-badge">${l.role}</span></td>
-            <td>${l.module}</td>
-            <td><code>${l.action}</code></td>
-            <td><strong>${l.target_ref || '-'}</strong></td>
-            <td>${l.details || '-'}</td>
-          </tr>`
-          )
-          .join('')
-      : '<tr><td colspan="7">Chưa có nhật ký thao tác nào phù hợp.</td></tr>';
+    const logs = await apiFetch('/api/audit-logs?limit=250');
+    auditState.allLogs = Array.isArray(logs) ? logs : [];
+    auditState.loaded = true;
+    renderAuditView();
   } catch (err) {
-    document.getElementById('auditBody').innerHTML = `<tr><td colspan="7" style="color:#dc2626;">${err.message}</td></tr>`;
+    dynamic.innerHTML = `<div class="panel" style="padding:24px; color:#dc2626;"><strong>Không thể tải nhật ký:</strong> ${auditEsc(err.message)}</div>`;
   }
 }
 
