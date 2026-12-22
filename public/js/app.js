@@ -5579,7 +5579,6 @@ const auditState = {
   mod: 'all',
   fromDate: '',
   toDate: '',
-  view: 'timeline',
   loaded: false,
 };
 
@@ -5708,68 +5707,34 @@ function renderAuditView() {
     ? `<div style="text-align:center; padding:38px 16px; color:#64748b; background:#f8fafc; border-radius:12px; border:1px dashed #cbd5e1;">
          Không tìm thấy bản ghi nhật ký phù hợp với bộ lọc hiện tại.
        </div>`
-    : auditState.view === 'timeline'
-      ? `<div class="audit-timeline">
-          ${filtered
-            .map((l, idx) => {
-              const meta = getAuditModuleMeta(l.module);
-              const { hhmm, ddmmyy } = formatAuditTimeParts(l.created_at);
-              const actionLabel = getAuditActionLabel(l.action);
-              return `
-                <div class="audit-tl-card ${meta.rowCls}" onclick="openAuditDetailModal(${idx})">
-                  <div class="audit-tl-time">
-                    <div class="audit-tl-hhmm">${hhmm}</div>
-                    <div class="audit-tl-date">${ddmmyy}</div>
+    : `<div class="audit-timeline">
+        ${filtered
+          .map((l, idx) => {
+            const meta = getAuditModuleMeta(l.module);
+            const { hhmm, ddmmyy } = formatAuditTimeParts(l.created_at);
+            const actionLabel = getAuditActionLabel(l.action);
+            return `
+              <div class="audit-tl-card ${meta.rowCls}" onclick="openAuditDetailModal(${idx})">
+                <div class="audit-tl-time">
+                  <div class="audit-tl-hhmm">${hhmm}</div>
+                  <div class="audit-tl-date">${ddmmyy}</div>
+                </div>
+                <div class="audit-tl-main">
+                  <div class="audit-tl-top">
+                    <span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span>
+                    <span class="audit-action-badge">${auditEsc(actionLabel)}</span>
+                    ${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : ''}
+                    <span class="audit-tl-actor">
+                      <span>${auditEsc(l.full_name || l.username)}</span>
+                      <span class="role-badge">${auditEsc(l.role)}</span>
+                    </span>
                   </div>
-                  <div class="audit-tl-main">
-                    <div class="audit-tl-top">
-                      <span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span>
-                      <span class="audit-action-badge">${auditEsc(actionLabel)}</span>
-                      ${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : ''}
-                      <span class="audit-tl-actor">
-                        <span>${auditEsc(l.full_name || l.username)}</span>
-                        <span class="role-badge">${auditEsc(l.role)}</span>
-                      </span>
-                    </div>
-                    <div class="audit-tl-desc">${auditEsc(l.details || '-')}</div>
-                  </div>
-                </div>`;
-            })
-            .join('')}
-        </div>`
-      : `<div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Thời gian</th>
-                <th>Người thực hiện</th>
-                <th>Vai trò</th>
-                <th>Phân hệ</th>
-                <th>Thao tác</th>
-                <th>Mã tham chiếu</th>
-                <th>Nội dung chi tiết</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered
-                .map((l, idx) => {
-                  const meta = getAuditModuleMeta(l.module);
-                  const actionLabel = getAuditActionLabel(l.action);
-                  return `
-                    <tr class="audit-table-row ${meta.rowCls}" onclick="openAuditDetailModal(${idx})">
-                      <td style="white-space:nowrap;">${formatDate(l.created_at)}</td>
-                      <td><strong>${auditEsc(l.full_name)}</strong><br/><small style="color:#64748b;">${auditEsc(l.username)}</small></td>
-                      <td><span class="role-badge">${auditEsc(l.role)}</span></td>
-                      <td><span class="audit-mod-badge ${meta.badgeCls}">${auditEsc(l.module || 'Khác')}</span></td>
-                      <td><span class="audit-action-badge">${auditEsc(actionLabel)}</span><br/><small style="color:#94a3b8;">${auditEsc(l.action)}</small></td>
-                      <td>${l.target_ref ? `<span class="audit-ref-chip">${auditEsc(l.target_ref)}</span>` : '-'}</td>
-                      <td>${auditEsc(l.details || '-')}</td>
-                    </tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>`;
+                  <div class="audit-tl-desc">${auditEsc(l.details || '-')}</div>
+                </div>
+              </div>`;
+          })
+          .join('')}
+      </div>`;
 
   dynamic.innerHTML = `
     ${kpiHtml}
@@ -5786,10 +5751,6 @@ function renderAuditView() {
           ${auditState.q || auditState.fromDate || auditState.toDate ? '<button type="button" class="btn btn-outline btn-sm" onclick="clearAuditFilters()">✕ Xóa lọc</button>' : ''}
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-          <div class="audit-view-toggle">
-            <button type="button" class="audit-view-btn ${auditState.view === 'timeline' ? 'active' : ''}" onclick="setAuditFilter('view', 'timeline')">🕒 Dòng thời gian</button>
-            <button type="button" class="audit-view-btn ${auditState.view === 'table' ? 'active' : ''}" onclick="setAuditFilter('view', 'table')">📋 Bảng</button>
-          </div>
           <button type="button" class="btn btn-outline btn-sm" onclick="exportAuditCSV()">📥 Xuất CSV</button>
           <button type="button" class="btn btn-primary btn-sm" onclick="renderAuditTab(document.getElementById('auditSearch').value, auditState.mod)">🔄 Làm mới</button>
         </div>
