@@ -5662,12 +5662,14 @@ function renderAuditView() {
 
   let topModName = 'Chưa có';
   let topModCount = 0;
-  AUDIT_MODULES.slice(1).forEach((m) => {
-    if ((modCounts[m.key] || 0) > topModCount) {
-      topModCount = modCounts[m.key];
-      topModName = m.label;
-    }
-  });
+  AUDIT_MODULES.slice(1)
+    .filter((m) => m.key !== 'Tài khoản')
+    .forEach((m) => {
+      if ((modCounts[m.key] || 0) > topModCount) {
+        topModCount = modCounts[m.key];
+        topModName = m.label;
+      }
+    });
 
   const kpiHtml = `
     <div class="audit-kpi-grid">
@@ -5687,7 +5689,7 @@ function renderAuditView() {
         <span class="audit-kpi-sub">Tài khoản phát sinh thao tác</span>
       </div>
       <div class="audit-kpi-card kpi-amber">
-        <span class="audit-kpi-label">Phân hệ sôi nổi nhất</span>
+        <span class="audit-kpi-label">Nghiệp vụ nhiều nhất</span>
         <span class="audit-kpi-value" style="font-size:20px;">${auditEsc(topModName)}</span>
         <span class="audit-kpi-sub">${topModCount} lượt ghi nhận</span>
       </div>
