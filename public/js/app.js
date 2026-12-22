@@ -5854,11 +5854,14 @@ function exportAuditCSV() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'nhat_ky_thao_tac_FAST_Computer.csv';
+  a.setAttribute('download', 'nhat_ky_thao_tac_FAST_Computer.csv');
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    if (a.parentNode) document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 1500);
   showToast(`Đã xuất ${rows.length} dòng nhật ký ra file CSV!`, 'success');
 }
 
