@@ -5577,7 +5577,8 @@ const auditState = {
   filteredLogs: [],
   q: '',
   mod: 'all',
-  range: 'all',
+  fromDate: '',
+  toDate: '',
   view: 'timeline',
   loaded: false,
 };
@@ -5599,18 +5600,25 @@ function getAuditActionLabel(action) {
   return AUDIT_ACTION_LABELS[action] || action || '-';
 }
 
+function toLocalYmd(iso) {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function getAuditFilteredLogs() {
   const qNorm = (auditState.q || '').trim().toLowerCase();
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
 
   return auditState.allLogs.filter((l) => {
     if (auditState.mod !== 'all' && l.module !== auditState.mod) return false;
-    if (auditState.range !== 'all') {
-      const ts = new Date(l.created_at).getTime();
-      if (auditState.range === 'today' && ts < startOfToday) return false;
-      if (auditState.range === '7d' && ts < sevenDaysAgo) return false;
+    if (auditState.fromDate || auditState.toDate) {
+      const logYmd = toLocalYmd(l.created_at);
+      if (!logYmd) return false;
+      if (auditState.fromDate && logYmd < auditState.fromDate) return false;
+      if (auditState.toDate && logYmd > auditState.toDate) return false;
     }
     if (qNorm) {
       const actionLabel = getAuditActionLabel(l.action);
@@ -5767,14 +5775,15 @@ function renderAuditView() {
     ${kpiHtml}
     <div class="panel">
       <div class="toolbar" style="flex-wrap:wrap; gap:10px; align-items:center;">
-        <div class="search-box" style="flex:1; min-width:260px;">
-          <input type="text" id="auditSearch" class="form-control" placeholder="Tìm theo người dùng, mã chứng từ, thao tác, nội dung..." value="${auditEsc(auditState.q)}" onkeydown="if(event.key==='Enter') setAuditFilter('q', this.value)" />
-          <select id="auditRange" class="form-control" style="max-width:140px;" onchange="setAuditFilter('range', this.value)">
-            <option value="all" ${auditState.range === 'all' ? 'selected' : ''}>Tất cả ngày</option>
-            <option value="today" ${auditState.range === 'today' ? 'selected' : ''}>Hôm nay</option>
-            <option value="7d" ${auditState.range === '7d' ? 'selected' : ''}>7 ngày qua</option>
-          </select>
-          <button type="button" class="btn btn-outline" onclick="setAuditFilter('q', document.getElementById('auditSearch').value)">Lọc</button>
+        <div class="search-box" style="flex:1; min-width:260px; flex-wrap:wrap; gap:8px; align-items:center;">
+          <input type="text" id="auditSearch" class="form-control" style="min-width:190px; flex:1;" placeholder="Tìm người dùng, mã chứng từ, nội dung..." value="${auditEsc(auditState.q)}" onkeydown="if(event.key==='Enter') applyAuditToolbarFilters()" />
+          <div style="display:inline-flex; align-items:center; gap:6px;">
+            <input type="date" id="auditFrom" class="form-control" style="max-width:145px;" title="Từ ngày" value="${auditEsc(auditState.fromDate)}" onchange="setAuditFilter('fromDate', this.value)" />
+            <span style="color:#64748b; font-weight:600;">→</span>
+            <input type="date" id="auditTo" class="form-control" style="max-width:145px;" title="Đến ngày" value="${auditEsc(auditState.toDate)}" onchange="setAuditFilter('toDate', this.value)" />
+          </div>
+          <button type="button" class="btn btn-outline" onclick="applyAuditToolbarFilters()">Lọc</button>
+          ${auditState.q || auditState.fromDate || auditState.toDate ? '<button type="button" class="btn btn-outline btn-sm" onclick="clearAuditFilters()">✕ Xóa lọc</button>' : ''}
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
           <div class="audit-view-toggle">
@@ -5790,11 +5799,29 @@ function renderAuditView() {
     </div>`;
 }
 
-function setAuditFilter(key, value) {
+function syncAuditToolbarInputs() {
   const searchEl = document.getElementById('auditSearch');
-  if (searchEl && key !== 'q') {
-    auditState.q = searchEl.value;
-  }
+  const fromEl = document.getElementById('auditFrom');
+  const toEl = document.getElementById('auditTo');
+  if (searchEl) auditState.q = searchEl.value;
+  if (fromEl) auditState.fromDate = fromEl.value;
+  if (toEl) auditState.toDate = toEl.value;
+}
+
+function applyAuditToolbarFilters() {
+  syncAuditToolbarInputs();
+  renderAuditView();
+}
+
+function clearAuditFilters() {
+  auditState.q = '';
+  auditState.fromDate = '';
+  auditState.toDate = '';
+  renderAuditView();
+}
+
+function setAuditFilter(key, value) {
+  syncAuditToolbarInputs();
   auditState[key] = value;
   renderAuditView();
 }
